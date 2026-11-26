@@ -1,0 +1,37 @@
+[package]
+name = "md-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal Markdown reader with inline images and PlantUML/Mermaid diagrams"
+readme = "README.md"
+
+[features]
+default = []
+# Embed PlantUML (jar or native executable) at build time.
+bundled-plantuml = []
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.5"
+crossterm = "0.29"
+dirs = "7"
+libc = "0.2"
+ignore = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+pulldown-cmark = "0.13"
+ratatui = "0.30"
+ratatui-image = { version = "11.1", default-features = false, features = ["crossterm"] }
+regex = "1"
+resvg = "0.50"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+shell-words = "1"
+toml = "0.8"
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+unicode-width = "0.2"

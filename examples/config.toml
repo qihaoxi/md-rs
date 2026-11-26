@@ -1,0 +1,49 @@
+# md-rs configuration example
+# Default path: $XDG_CONFIG_HOME/md-rs/config.toml
+# Override with: md-rs --config <FILE>   or   MD_RS_CONFIG=<FILE>
+
+[ui]
+# dark, light, or auto (uses COLORFGBG / TERM_BACKGROUND); --theme overrides this
+theme = "dark"
+# optional syntect theme name, e.g. "base16-ocean.dark" or "InspiredGitHub"
+# code_theme = "base16-ocean.dark"
+# code_labels = true
+# code_line_numbers = false
+# max_content_width = 110
+# explorer_width = 26
+# toc_width = 30
+# explorer_open = true
+# toc_open = true
+# toc_max_level = 0        # 0=all, 2/3=only up to H2/H3
+# sticky_heading = true
+# show_hidden = false
+# respect_gitignore = true
+# follow_symlinks = false
+# print_width = 100
+
+[theme]
+# Optional color overrides. Use #rrggbb or named colors.
+# accent = "#88c0d0"
+# link = "#8fbcbb"
+# code_bg = "#272d38"
+
+[keys]
+# Values replace that action's defaults. Key examples:
+#   "q", "ctrl+p", "alt+left", "shift+tab", "f1", "space", "enter"
+# Normal-mode bindings only; search/modal panels keep their own keys.
+# quit = ["q"]
+# help = ["f1", "?", "h"]
+# command_palette = [":"]
+# search = ["/"]
+# quick_open = ["ctrl+p"]
+# back = ["alt+left", "ctrl+o"]
+# forward = ["alt+right", "ctrl+n"]
+# select_left = ["shift+left"]
+# select_right = ["shift+right"]
+# copy_selection = ["ctrl+y"]
+# copy_section = ["alt+y"]
+# copy_document = ["ctrl+alt+y"]
+# next_chapter = ["}"]
+# prev_chapter = ["{"]
+# close_other_tabs = ["W"]
+# close_all_tabs = ["ctrl+alt+w"]

@@ -1,0 +1,167 @@
+.TH MD-RS 1 "2026-11-26" "md-rs 0.1.0" "User Commands"
+.SH NAME
+md-rs \- terminal Markdown reader with images, diagrams, search and tabs
+.SH SYNOPSIS
+.B md-rs
+[\fIOPTIONS\fR] [\fIPATH\fR]
+.SH DESCRIPTION
+.B md-rs
+renders CommonMark/GFM in the terminal with inline images, PlantUML/Mermaid
+diagrams, a file tree, table of contents, search, tabs, bookmarks and text
+selection.  Inside a mdBook project (a directory with \fIbook.toml\fR) it
+follows \fISUMMARY.md\fR chapter order and expands mdBook include directives.
+A non-interactive renderer is available with
+.BR \-\-print .
+.PP
+\fIPATH\fR may be a Markdown/text file, a directory, \fB-\fR for stdin, or an
+http(s) URL.
+.SH OPTIONS
+.TP
+.B \-p, \-\-print
+Render to stdout instead of opening the TUI.
+.TP
+.B \-\-html
+Export the rendered document as standalone HTML. Implies \-\-print.
+.TP
+.B \-\-toc
+Include a table of contents in print/HTML output.
+.TP
+.B \-\-line\-numbers
+Prefix printed lines with 1-based line numbers.
+.TP
+.B \-\-range \fISTART:END\fR
+Print only a 1-based inclusive range of rendered lines, for example
+\fB20:80\fR. Either side may be empty.
+.TP
+.B \-\-width \fICOLUMNS\fR
+Text width for \-\-print (default: terminal width, capped at 110).
+.TP
+.B \-\-no\-color
+Disable ANSI colors in \-\-print.
+.TP
+.B \-\-no\-hyperlinks
+Disable OSC 8 hyperlinks in \-\-print.
+.TP
+.B \-\-no\-images
+Do not load or render images or diagrams in the TUI.
+.TP
+.B \-\-ascii\-diagrams
+Render PlantUML diagrams as terminal text.
+.TP
+.B \-\-image\-protocol \fIPROTOCOL\fR
+Select auto, halfblocks, sixel, kitty or iterm2.
+.TP
+.B \-\-theme \fITHEME\fR
+Select auto, dark or light. \fBauto\fR uses COLORFGBG / TERM_BACKGROUND.
+.TP
+.B \-\-config \fIFILE\fR
+Read TOML configuration from FILE.
+.TP
+.B \-\-doctor
+Report terminal graphics and diagram tooling status.
+.TP
+.B \-\-completions \fISHELL\fR
+Write shell completions for bash, zsh, fish, powershell or elvish.
+.TP
+.B \-\-man
+Print this man page.
+.TP
+.B \-\-cache\-info
+Show diagram/remote cache size and file count.
+.TP
+.B \-\-clean\-cache
+Remove expired cache files and enforce the size limit.
+.TP
+.B \-\-cache\-max\-mb \fIMB\fR
+Override the cache size limit for this run.
+.TP
+.B \-\-cache\-max\-age\-days \fIDAYS\fR
+Override cache retention for this run.
+.SH KEYS
+.TP
+.B j / k, d / u, Space / b
+Scroll one line, half page, full page.
+.TP
+.B g / G, [ / ]
+Top/bottom and previous/next heading.
+.TP
+.B { / }
+Previous/next mdBook chapter (follows SUMMARY.md).
+.TP
+.B /
+Incremental search. F2/F3/F4 toggle case, whole word and regex; F5 switches
+between the current file and the workspace.
+.TP
+.B e / o / Tab
+Toggle the file tree, table of contents, and switch panel focus.
+.TP
+.B Ctrl-P / Ctrl-R
+Quick open and recent files.
+.TP
+.B Ctrl-T / Ctrl-W / W
+Tab list, close current tab, close other tabs.
+.TP
+.B m / B, M / Ctrl-B
+Document bookmarks and file bookmarks.
+.TP
+.B L / Y
+Link list and copy hovered URL.
+.TP
+.B Shift+arrows
+Extend a keyboard selection; y copies it. Alt-Y copies the current section and
+Ctrl-Alt-Y the whole document.
+.TP
+.B :
+Command palette. Typing filters commands; Enter runs the selection.
+.TP
+.B F1 / ? / h
+Searchable help and key bindings.
+.TP
+.B Ctrl-Z
+Suspend; resume with fg.
+.TP
+.B q
+Quit.
+.SH ENVIRONMENT
+.TP
+.B MD_RS_CONFIG
+Configuration file path.
+.TP
+.B MD_RS_STATE_DIR
+Session/recent state directory.
+.TP
+.B MD_RS_CACHE_DIR
+Diagram and remote-document cache root.
+.TP
+.B MD_RS_CACHE_MAX_MB
+Cache size limit (default 512).
+.TP
+.B MD_RS_CACHE_MAX_AGE_DAYS
+Cache retention (default 30 days).
+.TP
+.B MD_RS_NO_CACHE_PRUNE
+Disable automatic cache pruning at startup.
+.TP
+.B NO_COLOR
+Use terminal-default colors in the TUI and disable ANSI color in \-\-print.
+.TP
+.B COLORFGBG, TERM_BACKGROUND
+Background hint used by \fBtheme = "auto"\fR.
+.TP
+.B MD_RS_PLANTUML, MD_RS_PLANTUML_JAR, MD_RS_MERMAID_CMD
+Diagram renderer overrides.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/md-rs/config.toml
+Configuration file.
+.TP
+.I $XDG_STATE_HOME/md-rs/state.json
+Session state.
+.TP
+.I $XDG_CACHE_HOME/md-rs
+Diagram and remote document cache.
+.SH SEE ALSO
+.BR less (1),
+.BR bat (1)
+.SH AUTHORS
+md-rs contributors.
