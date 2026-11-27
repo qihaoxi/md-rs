@@ -1,3 +1,7 @@
 /target
 
 /dist
+/plantuml.jar
+/plantuml-*.jar
+/tools/plantuml.jar
+/assets/plantuml.jar

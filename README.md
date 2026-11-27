@@ -148,17 +148,23 @@ sudo apt install plantuml        # Debian/Ubuntu
 
 ### 单文件分发 / 内嵌 PlantUML
 
-默认构建的 md-rs 只有约 9 MB，PlantUML 作为外部依赖；这是最简单的发布方式。
-如果希望把 PlantUML 一起带走，可以启用可选 feature：
+默认构建的 md-rs 只有约 12 MB，PlantUML 作为外部依赖；这是最简单的发布方式。
+两个发布产物在 `Cargo.toml` 中声明为独立的 `[[bin]]` target，不再依赖 shell 脚本：
+
+- `md-rs`：普通版，不内嵌 PlantUML
+- `md-rs-bundled-plantuml`：要求 `bundled-plantuml` feature，内嵌 PlantUML 资源
 
 ```bash
+# 普通版
+cargo build --release --bin md-rs
+
 # 内嵌 jar（跨平台，但目标机器必须有 Java）
 MD_RS_BUNDLED_PLANTUML=/path/to/plantuml-1.2026.10.jar \
-  cargo build --release --features bundled-plantuml
+  cargo build --release --bin md-rs-bundled-plantuml --features bundled-plantuml
 
 # 仅当你有真正自包含的 native 可执行文件时：
 MD_RS_BUNDLED_PLANTUML=/path/to/self-contained-plantuml \
-  cargo build --release --features bundled-plantuml
+  cargo build --release --bin md-rs-bundled-plantuml --features bundled-plantuml
 ```
 
 - jar 内嵌后单文件约 37 MB
@@ -182,22 +188,47 @@ AppImage/压缩包/容器镜像，用 sidecar 方式分发。
 rustup target add x86_64-unknown-linux-musl
 sudo apt install musl-tools
 
-# 静态 musl，外部 PlantUML
-cargo build --release --target x86_64-unknown-linux-musl
+# 静态 musl，外部 PlantUML（alias 见 .cargo/config.toml）
+cargo musl
 
 # 静态 musl + 内嵌 PlantUML jar（仍需目标机有 Java）
-MD_RS_BUNDLED_PLANTUML=/path/to/plantuml-1.2026.10.jar \
-  cargo build --release --target x86_64-unknown-linux-musl \
-  --features bundled-plantuml
+MD_RS_BUNDLED_PLANTUML=/path/to/plantuml-1.2026.10.jar cargo musl-bundled
 ```
 
-也可以直接用 `scripts/build-musl.sh`（设置 `PLANTUML_JAR` 会同时构建内嵌版）。
+`cargo musl-bundled` 未设置环境变量时，会按以下顺序查找内嵌资产：
+
+1. `MD_RS_BUNDLED_PLANTUML`
+2. `MD_RS_PLANTUML_JAR`
+3. 项目根目录的 `plantuml.jar`、`plantuml-*.jar`、`tools/plantuml.jar`、`assets/plantuml.jar`
+4. `$MD_RS_CACHE_DIR/tools/plantuml.jar`
+5. `~/.cache/md-rs/tools/plantuml.jar`
+
+把 jar 放在项目根目录（`plantuml.jar`，已在 `.gitignore` 中忽略）后直接运行
+`cargo musl-bundled` 就会嵌入它；本机缓存已有 jar 时同样无需设置环境变量。
+
+alias 展开后等价于：
+
+```bash
+cargo build --release --target x86_64-unknown-linux-musl --bin md-rs
+cargo build --release --target x86_64-unknown-linux-musl \
+  --bin md-rs-bundled-plantuml --features bundled-plantuml
+```
+
+打包到 `dist/` 时直接复制 Cargo 产物并生成哈希，无需构建脚本：
+
+```bash
+install -m 755 target/x86_64-unknown-linux-musl/release/md-rs \
+  dist/md-rs-x86_64-unknown-linux-musl
+install -m 755 target/x86_64-unknown-linux-musl/release/md-rs-bundled-plantuml \
+  dist/md-rs-x86_64-unknown-linux-musl-bundled-plantuml
+(cd dist && sha256sum md-rs-* > SHA256SUMS)
+```
 
 本次构建产物在 `dist/`（已加入 `.gitignore`，不会误提交）：
 
-- `md-rs-x86_64-unknown-linux-musl`：约 11 MB，`static-pie`，无 glibc 依赖，包含链接历史、
+- `md-rs-x86_64-unknown-linux-musl`：约 12 MB，`static-pie`，无 glibc 依赖，包含链接历史、
   代码块换行/复制和侧栏鼠标单击
-- `md-rs-x86_64-unknown-linux-musl-bundled-plantuml`：约 37 MB，静态 md-rs + 内嵌 jar；
+- `md-rs-x86_64-unknown-linux-musl-bundled-plantuml`：约 38 MB，静态 md-rs + 内嵌 jar；
   PlantUML 仍需 Java
 - 两个二进制都已在 Alpine 容器中验证可运行；SHA256 和详细说明见 `dist/README.md`
 

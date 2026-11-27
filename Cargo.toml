@@ -4,11 +4,23 @@ version = "0.1.0"
 edition = "2024"
 description = "Terminal Markdown reader with inline images and PlantUML/Mermaid diagrams"
 readme = "README.md"
+default-run = "md-rs"
 
 [features]
 default = []
 # Embed PlantUML (jar or native executable) at build time.
 bundled-plantuml = []
+
+# The two release artifacts are declared here instead of being produced by a
+# shell script. Build each with `--bin` so the plain binary never links the jar.
+[[bin]]
+name = "md-rs"
+path = "src/main.rs"
+
+[[bin]]
+name = "md-rs-bundled-plantuml"
+path = "src/bin/md-rs-bundled-plantuml.rs"
+required-features = ["bundled-plantuml"]
 
 [profile.release]
 lto = "thin"
