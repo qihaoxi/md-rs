@@ -1,0 +1,5 @@
+[alias]
+# Plain static binary (PlantUML stays an external dependency).
+musl = "build --release --target x86_64-unknown-linux-musl --bin md-rs"
+# Static binary with the PlantUML asset embedded at compile time.
+musl-bundled = "build --release --target x86_64-unknown-linux-musl --bin md-rs-bundled-plantuml --features bundled-plantuml"
