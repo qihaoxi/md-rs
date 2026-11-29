@@ -1,12 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ignore::WalkBuilder;
 
 const MAX_DEPTH: usize = 32;
-/// Keep startup bounded when a document lives in a very large directory tree
-/// (for example a home directory full of checkouts and caches).
+/// Budget for on-demand recursive scans (filter, quick open, cross-file
+/// search). The explorer itself only reads directories that are expanded.
 const MAX_SCAN_ENTRIES: usize = 20_000;
 const SCAN_TIME_BUDGET: Duration = Duration::from_millis(500);
 const SKIP_DIRS: [&str; 10] = [
@@ -146,10 +146,9 @@ impl FileTree {
             .get(self.selected)
             .map(|entry| entry.path.clone());
         self.entries.clear();
-        let documents = self.documents();
         if !self.filter.trim().is_empty() {
             let filter = self.filter.trim().to_lowercase();
-            for path in documents {
+            for path in self.documents() {
                 let display = path
                     .strip_prefix(&self.root)
                     .unwrap_or(&path)
@@ -168,7 +167,8 @@ impl FileTree {
             }
         } else {
             self.add_parent_entries();
-            self.collect_tree(&documents);
+            let entries = build_entries(&self.root, &self.expanded, self.options());
+            self.entries.extend(entries);
         }
         if let Some(path) = selected_path
             && let Some(index) = self.entries.iter().position(|entry| entry.path == path)
@@ -176,41 +176,6 @@ impl FileTree {
             self.selected = index;
         }
         self.clamp_selection();
-    }
-
-    fn collect_tree(&mut self, documents: &[PathBuf]) {
-        let root = self.root.clone();
-        let mut dirs: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
-        let mut files: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-        for path in documents {
-            let Some(parent) = path.parent() else {
-                continue;
-            };
-            files
-                .entry(parent.to_path_buf())
-                .or_default()
-                .push(path.clone());
-            let mut dir = parent;
-            while dir.starts_with(&root) {
-                if dir != root
-                    && let Some(parent) = dir.parent()
-                {
-                    dirs.entry(parent.to_path_buf())
-                        .or_default()
-                        .insert(dir.to_path_buf());
-                }
-                if dir == root {
-                    break;
-                }
-                let Some(parent) = dir.parent() else {
-                    break;
-                };
-                dir = parent;
-            }
-        }
-        let mut entries = Vec::new();
-        emit_tree(&root, 0, &self.expanded, &dirs, &files, &mut entries);
-        self.entries.extend(entries);
     }
 
     pub fn restore_expanded(&mut self, dirs: &[PathBuf]) {
@@ -437,52 +402,68 @@ impl FileTree {
     }
 }
 
-fn emit_tree(
+/// Build the visible tree by reading only the root and expanded directories.
+fn build_entries(root: &Path, expanded: &HashSet<PathBuf>, options: TreeOptions) -> Vec<TreeEntry> {
+    let mut out = Vec::new();
+    emit_lazy(root, 0, expanded, options, &mut out);
+    out
+}
+
+fn emit_lazy(
     dir: &Path,
     depth: usize,
     expanded: &HashSet<PathBuf>,
-    dirs: &HashMap<PathBuf, HashSet<PathBuf>>,
-    files: &HashMap<PathBuf, Vec<PathBuf>>,
+    options: TreeOptions,
     out: &mut Vec<TreeEntry>,
 ) {
     if depth > MAX_DEPTH {
         return;
     }
-    let mut child_dirs: Vec<&PathBuf> = dirs
-        .get(dir)
-        .map(|set| set.iter().collect())
-        .unwrap_or_default();
-    child_dirs.sort_by(|a, b| {
-        a.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase()
-            .cmp(
-                &b.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase(),
-            )
-    });
-    for path in child_dirs {
-        let is_expanded = expanded.contains(path);
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for (path, is_dir) in read_children(dir, options) {
+        if is_dir {
+            dirs.push(path);
+        } else if is_document(&path) {
+            files.push(path);
+        }
+    }
+    sort_paths(&mut dirs);
+    sort_paths(&mut files);
+    for path in dirs {
+        let is_expanded = expanded.contains(&path);
         out.push(TreeEntry {
+            name: file_name(&path),
             path: path.clone(),
-            name: path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string()),
             depth,
             is_dir: true,
             expanded: is_expanded,
             parent_steps: None,
         });
         if is_expanded {
-            emit_tree(path, depth + 1, expanded, dirs, files, out);
+            emit_lazy(&path, depth + 1, expanded, options, out);
         }
     }
-    let mut child_files = files.get(dir).cloned().unwrap_or_default();
-    child_files.sort_by(|a, b| {
+    for path in files {
+        out.push(TreeEntry {
+            name: file_name(&path),
+            path,
+            depth,
+            is_dir: false,
+            expanded: false,
+            parent_steps: None,
+        });
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn sort_paths(paths: &mut [PathBuf]) {
+    paths.sort_by(|a, b| {
         a.file_name()
             .unwrap_or_default()
             .to_string_lossy()
@@ -494,19 +475,42 @@ fn emit_tree(
                     .to_lowercase(),
             )
     });
-    for path in &child_files {
-        out.push(TreeEntry {
-            path: path.to_path_buf(),
-            name: path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string()),
-            depth,
-            is_dir: false,
-            expanded: false,
-            parent_steps: None,
+}
+
+/// Read one directory level, honouring hidden/gitignore/symlink options.
+fn read_children(dir: &Path, options: TreeOptions) -> Vec<(PathBuf, bool)> {
+    let mut builder = WalkBuilder::new(dir);
+    builder
+        .hidden(!options.show_hidden)
+        .git_ignore(options.respect_gitignore)
+        .git_global(options.respect_gitignore)
+        .git_exclude(options.respect_gitignore)
+        .ignore(options.respect_gitignore)
+        .parents(options.respect_gitignore)
+        .require_git(false)
+        .follow_links(options.follow_symlinks)
+        .max_depth(Some(1))
+        .filter_entry(|entry| {
+            !entry
+                .file_type()
+                .is_some_and(|file_type| file_type.is_dir())
+                || !should_skip_dir(entry.path())
         });
+    let mut children = Vec::new();
+    for entry in builder.build().flatten() {
+        if entry.path() == dir {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            children.push((entry.path().to_path_buf(), true));
+        } else if file_type.is_file() {
+            children.push((entry.path().to_path_buf(), false));
+        }
     }
+    children
 }
 
 fn scan_documents(root: &Path, options: TreeOptions) -> Vec<PathBuf> {
@@ -663,7 +667,9 @@ mod tests {
         assert!(tree.entries.iter().any(|entry| entry.name == "data.json"));
         assert!(!tree.entries.iter().any(|entry| entry.name == "ignore.png"));
         assert!(!tree.entries.iter().any(|entry| entry.name == ".hidden.md"));
-        assert!(!tree.entries.iter().any(|entry| entry.name == "other"));
+        // Directories are shown even when they contain no documents, but
+        // their contents are only read after expanding them.
+        assert!(tree.entries.iter().any(|entry| entry.name == "other"));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -717,6 +723,31 @@ mod tests {
         tree.follow_symlinks = true;
         tree.refresh();
         assert!(tree.entries.iter().any(|entry| entry.name == "link.md"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_reads_visible_directory_levels() {
+        let root = temp_tree_root("lazy");
+        fs::create_dir_all(root.join("sub/deep")).unwrap();
+        fs::write(root.join("sub/deep/d.md"), "# d\n").unwrap();
+        let mut tree = FileTree::new(root.clone(), None);
+        assert!(
+            tree.entries
+                .iter()
+                .any(|entry| entry.name == "sub" && !entry.expanded)
+        );
+        assert!(!tree.entries.iter().any(|entry| entry.name == "c.md"));
+        let index = tree
+            .entries
+            .iter()
+            .position(|entry| entry.name == "sub")
+            .unwrap();
+        tree.selected = index;
+        tree.activate_selected();
+        assert!(tree.entries.iter().any(|entry| entry.name == "c.md"));
+        assert!(tree.entries.iter().any(|entry| entry.name == "deep"));
+        assert!(!tree.entries.iter().any(|entry| entry.name == "d.md"));
         let _ = fs::remove_dir_all(&root);
     }
 
