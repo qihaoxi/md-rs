@@ -498,6 +498,7 @@ fn run_tui(source: TuiSource, args: &Args, settings: AppSettings) -> Result<()> 
                 show_hidden: settings.show_hidden,
                 respect_gitignore: settings.respect_gitignore,
                 follow_symlinks: settings.follow_symlinks,
+                ..tree::TreeOptions::default()
             };
             if let Some(path) = mdbook::default_document(&dir)
                 .or_else(|| tree::default_document_with_options(&dir, options))

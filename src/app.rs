@@ -612,6 +612,7 @@ impl App {
                 show_hidden,
                 respect_gitignore,
                 follow_symlinks,
+                ..tree::TreeOptions::default()
             },
         );
         if let Some(saved) = &saved {

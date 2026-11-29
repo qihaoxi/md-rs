@@ -1,9 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ignore::WalkBuilder;
 
 const MAX_DEPTH: usize = 32;
+/// Keep startup bounded when a document lives in a very large directory tree
+/// (for example a home directory full of checkouts and caches).
+const MAX_SCAN_ENTRIES: usize = 20_000;
+const SCAN_TIME_BUDGET: Duration = Duration::from_millis(500);
 const SKIP_DIRS: [&str; 10] = [
     "target",
     "node_modules",
@@ -22,6 +27,10 @@ pub struct TreeOptions {
     pub show_hidden: bool,
     pub respect_gitignore: bool,
     pub follow_symlinks: bool,
+    /// Stop the directory walk after this many entries (default 20_000).
+    pub max_entries: Option<usize>,
+    /// Stop the directory walk after this much time (default 500 ms).
+    pub scan_budget: Option<Duration>,
 }
 
 impl Default for TreeOptions {
@@ -30,6 +39,8 @@ impl Default for TreeOptions {
             show_hidden: false,
             respect_gitignore: true,
             follow_symlinks: false,
+            max_entries: None,
+            scan_budget: None,
         }
     }
 }
@@ -100,6 +111,7 @@ impl FileTree {
             show_hidden: self.show_hidden,
             respect_gitignore: self.respect_gitignore,
             follow_symlinks: self.follow_symlinks,
+            ..TreeOptions::default()
         }
     }
 
@@ -516,7 +528,13 @@ fn scan_documents(root: &Path, options: TreeOptions) -> Vec<PathBuf> {
                 || !should_skip_dir(entry.path())
         });
     let mut docs = Vec::new();
-    for entry in builder.build().flatten() {
+    let started = Instant::now();
+    let max_entries = options.max_entries.unwrap_or(MAX_SCAN_ENTRIES);
+    let budget = options.scan_budget.unwrap_or(SCAN_TIME_BUDGET);
+    for (visited, entry) in builder.build().flatten().enumerate() {
+        if visited >= max_entries || (visited % 128 == 0 && started.elapsed() >= budget) {
+            break;
+        }
         let path = entry.path();
         if path == root {
             continue;
@@ -612,6 +630,24 @@ mod tests {
         assert!(docs.contains(&root.join("sub/c.md")));
         assert!(!docs.iter().any(|path| path.ends_with(".hidden.md")));
         assert_eq!(default_document(&root), Some(root.join("a.md")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn document_scan_respects_entry_budget() {
+        let root = temp_tree_root("budget");
+        let options = TreeOptions {
+            max_entries: Some(3),
+            ..TreeOptions::default()
+        };
+        let docs = scan_documents(&root, options);
+        assert!(!docs.is_empty());
+        assert!(docs.len() <= 2, "visited budget was exceeded: {docs:?}");
+        let exhausted = TreeOptions {
+            scan_budget: Some(Duration::ZERO),
+            ..TreeOptions::default()
+        };
+        assert!(scan_documents(&root, exhausted).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

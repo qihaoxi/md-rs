@@ -51,15 +51,20 @@ fn run() -> Result<()> {
             );
         }
         let to = dist.join(&name);
-        fs::copy(&from, &to)
+        // Rename into place: a running binary may keep the old file busy on
+        // Linux, while replacing the directory entry is always allowed.
+        let temporary = dist.join(format!(".{name}.tmp"));
+        let _ = fs::remove_file(&temporary);
+        fs::copy(&from, &temporary)
             .with_context(|| format!("cannot copy {} to {}", from.display(), to.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut permissions = fs::metadata(&to)?.permissions();
+            let mut permissions = fs::metadata(&temporary)?.permissions();
             permissions.set_mode(0o755);
-            fs::set_permissions(&to, permissions)?;
+            fs::set_permissions(&temporary, permissions)?;
         }
+        fs::rename(&temporary, &to).with_context(|| format!("cannot install {}", to.display()))?;
         let bytes = fs::read(&to).with_context(|| format!("cannot read {}", to.display()))?;
         sums.push(format!("{}  {name}", hex(&Sha256::digest(&bytes))));
     }
