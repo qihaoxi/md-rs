@@ -13,13 +13,21 @@ use crate::doc::{
     strip_html,
 };
 
-/// Chinese web novels often ship as a single `.txt` with chapter titles on
-/// their own lines. Promote those lines to Markdown headings so the TOC,
-/// chapter jumps and search all work without touching the original file.
+/// Plain-text novels use many chapter numberings: `第一章`, `第1章`, `1`,
+/// `1)`, `1.`, `一、`, `番外`, `尾声`, and so on. Promote standalone chapter
+/// lines to Markdown headings so the TOC and chapter jumps work without
+/// touching the original file.
 static NOVEL_CHAPTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(?:外[·•・]?)?(?:第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[章卷部篇]|番外(?:篇)?(?:\s*[0-9零〇一二三四五六七八九十]+)?|楔子|序章|序言|自序|尾声|后记|终章|完结感言)",
-    )
+    Regex::new(concat!(
+        r"^(?:外[·•・]?)?(?:",
+        r"第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[章卷部篇回]",
+        r"|[0-9０-９]{1,3}[.)、．）]\s*",
+        r"|[0-9０-９]{1,3}(?:\s+|$)",
+        r"|[一二三四五六七八九十百]{1,4}[、．.]\s*",
+        r"|番外(?:篇)?(?:\s*[0-9零〇一二三四五六七八九十]+)?",
+        r"|楔子|序章|序言|自序|尾声|后记|终章|完结感言",
+        r")"
+    ))
     .unwrap()
 });
 
@@ -918,6 +926,38 @@ mod tests {
             .filter(|block| matches!(block.kind, crate::doc::BlockKind::Heading { .. }))
             .count();
         assert_eq!(headings, 2);
+    }
+
+    #[test]
+    fn recognises_common_chapter_numberings() {
+        let raw = concat!(
+            "第一章、开端\n\n正文。\n\n",
+            "第2章、发展\n\n正文。\n\n",
+            "3\n\n正文。\n\n",
+            "4)\n\n正文。\n\n",
+            "5.\n\n正文。\n\n",
+            "六、尾声\n\n正文。\n\n",
+            "番外\n\n正文。\n"
+        );
+        let source = prepare_source(raw, Path::new("book.txt"));
+        for heading in [
+            "# 第一章、开端",
+            "# 第2章、发展",
+            "# 3\n",
+            "# 4)\n",
+            "# 5.\n",
+            "# 六、尾声",
+            "# 番外\n",
+        ] {
+            assert!(source.contains(heading), "missing {heading:?}");
+        }
+        let doc = parse_document(&source, None, PathBuf::from("/tmp"), "book".into());
+        let headings = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.kind, crate::doc::BlockKind::Heading { .. }))
+            .count();
+        assert_eq!(headings, 7);
     }
 
     #[test]
