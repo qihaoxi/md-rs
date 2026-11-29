@@ -64,6 +64,8 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
     左侧文件树根为 `src`（或自定义 `[book] src`）；`Ctrl-P` 中章节按 SUMMARY 顺序并显示章节标题；
     `{` / `}` 跳到上一章/下一章；`{{#include}}`、`{{#rustdoc_include}}`、`{{#playground}}`
     支持 `:line:line` 和 `ANCHOR:` 区域，且拒绝读取 book 目录之外的文件
+  - TXT 小说：识别独立的章节标题行（`第一章…` / `番外` / `楔子` / `尾声` 等），自动转成标题，
+    生成 TOC；标题与正文同一行时会拆开，开头的“目　录”列表不会混入章节目录
   - 左右侧栏：左边是 Markdown 文件树，右边是当前文档 TOC；默认打开，可独立关闭
   - `j/k`、半页、整页、首尾跳转
   - `[` / `]` 跳转到上一个/下一个标题
@@ -617,5 +619,6 @@ cargo fmt --check
 `examples/sample.md` 覆盖了常用 Markdown、任务列表、表格、图片、PlantUML 和 Mermaid；
 `examples/plantuml-components.md` 集中覆盖 16 种 PlantUML 图种（sequence/class/component/
 deployment/activity/state/object/mindmap/WBS/JSON/YAML/salt/gantt/timing/network 等）。
+`examples/novel-chapters.txt` 演示 TXT 小说的章节识别（目录页不会被当成章节）。
 `examples/assets/sample.png` 是生成出来的测试图案，`examples/assets/sample.svg` 用来验证
 SVG 栅格化（渐变、图形、文字）。

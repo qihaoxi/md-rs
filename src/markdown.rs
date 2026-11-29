@@ -1,5 +1,8 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use pulldown_cmark::{
     BlockQuoteKind as MdQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -10,9 +13,106 @@ use crate::doc::{
     strip_html,
 };
 
+/// Chinese web novels often ship as a single `.txt` with chapter titles on
+/// their own lines. Promote those lines to Markdown headings so the TOC,
+/// chapter jumps and search all work without touching the original file.
+static NOVEL_CHAPTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:外[·•・]?)?(?:第\s*[0-9０-９零〇一二三四五六七八九十百千两]+\s*[章卷部篇]|番外(?:篇)?(?:\s*[0-9零〇一二三四五六七八九十]+)?|楔子|序章|序言|自序|尾声|后记|终章|完结感言)",
+    )
+    .unwrap()
+});
+
+fn is_novel_text(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
+}
+
+fn blank_line(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+fn novel_chapter_prefix(line: &str) -> Option<usize> {
+    let title = line.trim();
+    if title.is_empty() || title.contains('…') || title.contains("字数") || title.starts_with('#')
+    {
+        return None;
+    }
+    NOVEL_CHAPTER.find(title).map(|matched| matched.end())
+}
+
+fn clean_chapter_part(part: &str, leading: bool) -> String {
+    let separators = |character: char| {
+        character.is_whitespace()
+            || matches!(character, '、' | '：' | ':' | '，' | '。' | '·' | '・')
+    };
+    if leading {
+        part.trim_start_matches(separators).to_string()
+    } else {
+        part.trim_end_matches(separators).to_string()
+    }
+}
+
+/// Return `None` unless at least two standalone chapter headings were found.
+/// A heading must be surrounded by blank lines, which excludes the table of
+/// contents at the front of most novel exports (those lines carry an ellipsis
+/// and a word count). When a chapter title and its first paragraph share one
+/// line, keep the chapter number as the heading and the rest as prose.
+fn mark_novel_chapters(raw: &str) -> Option<String> {
+    let lines: Vec<&str> = raw.split_inclusive('\n').collect();
+    let mut headings: Vec<Option<String>> = vec![None; lines.len()];
+    let mut count = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let previous_blank = index == 0 || blank_line(lines[index - 1]);
+        let next_blank = index + 1 == lines.len() || blank_line(lines[index + 1]);
+        let end = if previous_blank && next_blank {
+            novel_chapter_prefix(line)
+        } else {
+            None
+        };
+        let Some(end) = end else {
+            continue;
+        };
+        let content = line.trim_end_matches(['\r', '\n']).trim();
+        let markdown = if content.chars().count() <= 60 {
+            format!("# {content}")
+        } else {
+            let heading = clean_chapter_part(&content[..end], false);
+            let prose = clean_chapter_part(&content[end..], true);
+            if heading.is_empty() || prose.is_empty() {
+                continue;
+            }
+            format!("# {heading}\n\n{prose}")
+        };
+        headings[index] = Some(markdown);
+        count += 1;
+    }
+    if count < 2 {
+        return None;
+    }
+    let mut out = String::with_capacity(raw.len() + count * 2);
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(markdown) = &headings[index] {
+            out.push_str(markdown);
+            if line.ends_with("\r\n") {
+                out.push_str("\r\n");
+            } else if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    Some(out)
+}
+
 /// Wrap structured text files in a fenced code block so they are rendered with
 /// syntax highlighting, a language label and optional line numbers.
 pub fn prepare_source<'a>(raw: &'a str, path: &Path) -> Cow<'a, str> {
+    if is_novel_text(path) {
+        return mark_novel_chapters(raw).map_or(Cow::Borrowed(raw), Cow::Owned);
+    }
     let Some(language) = language_for(path) else {
         return Cow::Borrowed(raw);
     };
@@ -777,6 +877,54 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn promotes_standalone_novel_chapters_to_headings() {
+        let raw = concat!(
+            "中都\n\n目　录\n\n",
+            "第一章、开端　…　1,234 字\n",
+            "第二章、发展　…　2,000 字\n\n",
+            "第一章、开端\n\n正文一。\n\n",
+            "第二章、发展\n\n正文二。\n"
+        );
+        let source = prepare_source(raw, Path::new("book.txt"));
+        assert!(source.contains("# 第一章、开端\n\n正文一。"));
+        assert!(source.contains("# 第二章、发展\n\n正文二。"));
+        // The front-matter table of contents is left untouched.
+        assert!(source.contains("第一章、开端　…　1,234 字\n"));
+        let doc = parse_document(&source, None, PathBuf::from("/tmp"), "book".into());
+        let headings = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.kind, crate::doc::BlockKind::Heading { .. }))
+            .count();
+        assert_eq!(headings, 2);
+    }
+
+    #[test]
+    fn splits_a_chapter_title_that_shares_a_line_with_prose() {
+        let raw = concat!(
+            "第二十五章、晨光和暗痕周一早上六点四十，玄关的灯亮着，我下楼的时候母亲已经站在门口了，她今天穿的是深灰色西装外套，白衬衫，扣子扣到最上面那颗，下面是同色的包臀裙，鞋跟在瓷砖上站得很稳。\n\n正文。\n\n",
+            "第二十六章、嫂子和越界下午两点，传达室的老张喊我有人找你，一位老太太坐了一个钟头，桌上放着一张旧借书证，老花镜用一根绳子挂在颈上，抬起头说你就是那个学生，我姓邱，是宋老师的师母。\n\n正文。\n"
+        );
+        let source = prepare_source(raw, Path::new("book.txt"));
+        assert!(source.contains("# 第二十五章\n\n晨光和暗痕周一早上六点四十，玄关的灯亮着"));
+        assert!(source.contains("# 第二十六章\n\n嫂子和越界下午两点，传达室的老张喊我"));
+        let doc = parse_document(&source, None, PathBuf::from("/tmp"), "book".into());
+        let headings = doc
+            .blocks
+            .iter()
+            .filter(|block| matches!(block.kind, crate::doc::BlockKind::Heading { .. }))
+            .count();
+        assert_eq!(headings, 2);
+    }
+
+    #[test]
+    fn ignores_text_without_a_chapter_pattern() {
+        let raw = "第一章、开端\n\n正文。\n";
+        matches!(prepare_source(raw, Path::new("book.txt")), Cow::Borrowed(_));
+        matches!(prepare_source(raw, Path::new("book.md")), Cow::Borrowed(_));
     }
 
     #[test]
