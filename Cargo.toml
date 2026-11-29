@@ -22,6 +22,10 @@ name = "md-rs-bundled-plantuml"
 path = "src/bin/md-rs-bundled-plantuml.rs"
 required-features = ["bundled-plantuml"]
 
+[[bin]]
+name = "md-rs-dist"
+path = "src/bin/md-rs-dist.rs"
+
 [profile.release]
 lto = "thin"
 strip = true

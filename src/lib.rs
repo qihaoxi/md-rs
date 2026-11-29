@@ -6,6 +6,7 @@ mod clipboard;
 mod config;
 mod diagrams;
 mod doc;
+mod git;
 mod highlight;
 mod html;
 mod images;

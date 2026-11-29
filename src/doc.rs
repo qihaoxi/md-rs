@@ -154,6 +154,9 @@ pub enum BlockKind {
     Code {
         lang: Option<String>,
         text: String,
+        /// Set for whole-file source views (JSON/YAML/TOML/…), used as a bat-like
+        /// header and to force a line-number gutter.
+        source_file: Option<String>,
     },
     Diagram {
         kind: DiagramKind,
@@ -185,10 +188,47 @@ pub enum BlockKind {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SourceStyle {
+    /// Header plus line numbers (bat's default).
+    #[default]
+    Full,
+    /// Header only.
+    Header,
+    /// Line numbers only.
+    Numbers,
+    /// Neither header nor line numbers.
+    Plain,
+}
+
+impl SourceStyle {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "full" | "auto" => Some(Self::Full),
+            "header" | "header-only" => Some(Self::Header),
+            "numbers" | "number" => Some(Self::Numbers),
+            "plain" | "none" => Some(Self::Plain),
+            _ => None,
+        }
+    }
+
+    pub fn header(self) -> bool {
+        matches!(self, Self::Full | Self::Header)
+    }
+
+    pub fn numbers(self) -> bool {
+        matches!(self, Self::Full | Self::Numbers)
+    }
+}
+
 pub struct Document {
     pub path: Option<PathBuf>,
     pub title: String,
     pub blocks: Vec<Block>,
+    /// Presentation of whole-file source views (bat-style).
+    pub source_style: SourceStyle,
+    /// Line numbers changed relative to git HEAD (bat-style gutter markers).
+    pub source_changes: Vec<usize>,
 }
 
 impl Document {

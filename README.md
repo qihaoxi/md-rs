@@ -25,6 +25,11 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
   分隔线、脚注、行内代码、链接
 - 代码块语法高亮（syntect）；默认按终端宽度换行以保留完整内容，
   `w` 切回截断模式，截断时用 `←/→` 横向滚动，`y` 复制选择或当前可见代码块
+- 结构化文件查看（参考 `bat`）：`json` / `jsonc` / `yaml` / `yml` / `toml` /
+  `ini` / `cfg` / `conf` / `xml` / `csv` / `log` 直接打开为语法高亮的源码视图，
+  显示 `文件名 · 语言` 头部和行号；文件树与 `Ctrl-P` 可直接找到它们，
+  `--print` / `--html` 同样生效；在 git 仓库中打开时会标记相对 HEAD 改动的行
+  （gutter `│`，类似 `bat`），可用 `--style full|header|numbers|plain` 选择样式
 - 终端内图片：
   - PNG / JPEG / GIF（动画 GIF 逐帧播放）/ WebP / BMP
   - SVG / SVGZ 用 `resvg` 栅格化（支持 viewBox、渐变、文字；文字使用系统字体）
@@ -99,6 +104,8 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
     搜索、命令面板、快速打开、过滤和书签命名输入框
   - 鼠标单击左侧文件树可打开文件/进入目录，单击右侧 TOC 可跳转标题
   - 鼠标滚轮；`Esc` 清除选择
+  - 正文左右有可拖拽的 `│` 分隔线：拖动调整正文宽度，双击分隔线恢复默认
+  - 左侧文件树右边界、右侧 TOC 左边界也可拖动调整宽度（双击复位）
   - `r` 重新加载当前文件
   - 状态栏显示当前位置、进度、图片协议、后台渲染数量和当前焦点
   - TOML 配置：主题/代码主题、正文与侧栏宽度、侧栏默认开关、快捷键；配置错误会直接报错
@@ -112,6 +119,7 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
   - `--html` 导出独立 HTML（保留代码高亮/链接，可选 `--toc`）
   - `--toc` 在文本/HTML 输出前加入目录
   - `--line-numbers` 输出渲染行号
+  - `--style full|header|numbers|plain` 选择源码视图样式（默认 `full`）
   - `--range START:END` 只输出指定 1-based 渲染行范围，并只布局到范围末尾
 
 ## 安装与运行
@@ -214,15 +222,17 @@ cargo build --release --target x86_64-unknown-linux-musl \
   --bin md-rs-bundled-plantuml --features bundled-plantuml
 ```
 
-打包到 `dist/` 时直接复制 Cargo 产物并生成哈希，无需构建脚本：
+打包也是一个 Cargo target（`md-rs-dist`，alias 为 `cargo dist`），
+负责复制产物、生成 `SHA256SUMS` 并同步 `dist/README.md` 的哈希块：
 
 ```bash
-install -m 755 target/x86_64-unknown-linux-musl/release/md-rs \
-  dist/md-rs-x86_64-unknown-linux-musl
-install -m 755 target/x86_64-unknown-linux-musl/release/md-rs-bundled-plantuml \
-  dist/md-rs-x86_64-unknown-linux-musl-bundled-plantuml
-(cd dist && sha256sum md-rs-* > SHA256SUMS)
+cargo musl
+cargo musl-bundled
+cargo dist
 ```
+
+打包器默认从 `target/x86_64-unknown-linux-musl/release/` 读取（尊重 `CARGO_TARGET_DIR`），
+可用 `cargo dist -- --target <triple> --dist <dir>` 覆盖目标和输出目录。
 
 本次构建产物在 `dist/`（已加入 `.gitignore`，不会误提交）：
 
@@ -365,6 +375,8 @@ md-rs --no-images README.md      # 完全关闭图片/图表
 | 鼠标单击链接 | 打开链接（文内锚点、Markdown 文件或外部 URL） |
 | 鼠标悬停链接 | 状态栏显示目标；`Y` 复制 URL |
 | 鼠标单击侧栏 | 文件树打开文件/目录，TOC 跳转标题 |
+| 鼠标拖拽正文左右 `│` | 调整正文宽度（双击复位） |
+| 鼠标拖拽文件树右边界 / TOC 左边界 | 调整侧栏宽度（双击复位） |
 | `Esc` | 清除选择 / 回到正文 / 清除搜索（再按退出） |
 | `Ctrl-Z` | 挂起程序，`fg` 恢复并重绘 |
 | `r` | 重新加载文件 |
@@ -428,7 +440,8 @@ theme = "dark"              # dark / light / auto；--theme 优先
 code_theme = "base16-ocean.dark"
 code_labels = true
 code_line_numbers = false
-max_content_width = 110
+source_style = "full"       # full / header / numbers / plain（源码视图）
+max_content_width = 110       # 仅 TOC 展开时限制正文宽度；隐藏 TOC 后使用整行宽度
 explorer_width = 26         # 可选；默认按终端宽度比例
 toc_width = 30
 explorer_open = true        # 无每文件状态时的默认值
@@ -463,6 +476,10 @@ prev_chapter = ["{"]
 - `NO_COLOR` 设置后 TUI 和 `--print` 都使用无颜色输出（TUI 仍保留粗体/下划线/反显）
 - `code_theme` 使用 syntect 内置主题名；未知主题会报错
 - `code_labels` 默认显示代码块语言标签；`code_line_numbers` 默认关闭
+- 隐藏 TOC 后正文不再受 `max_content_width` 限制，宽表格会尽量占满终端宽度，
+  只有仍超过终端时才需要 `←/→` 滚动
+- `source_style` 控制 JSON/YAML/TOML 等源码视图：`full`=头部+行号，`header`=仅头部，
+  `numbers`=仅行号，`plain`=都不显示；`--style` 优先级更高
 - 自定义键位时可用 `prev_chapter` / `next_chapter` 覆盖章节切换
 - `--ascii-diagrams` / `a` 同时支持 PlantUML 和 Mermaid；Mermaid 文本模式覆盖 flowchart/graph，
   其它图类型会显示明确错误

@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{
     BlockQuoteKind as MdQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -8,6 +9,82 @@ use crate::doc::{
     Block, BlockKind, DiagramKind, Document, ImageRef, Inline, InlineStyle, QuoteKind, Span,
     strip_html,
 };
+
+/// Wrap structured text files in a fenced code block so they are rendered with
+/// syntax highlighting, a language label and optional line numbers.
+pub fn prepare_source<'a>(raw: &'a str, path: &Path) -> Cow<'a, str> {
+    let Some(language) = language_for(path) else {
+        return Cow::Borrowed(raw);
+    };
+    let fence = fence_length(raw);
+    let mut out = String::with_capacity(raw.len() + fence * 2 + language.len() + 8);
+    for _ in 0..fence {
+        out.push('`');
+    }
+    out.push_str(language);
+    out.push('\n');
+    out.push_str(raw);
+    if !raw.ends_with('\n') {
+        out.push('\n');
+    }
+    for _ in 0..fence {
+        out.push('`');
+    }
+    out.push('\n');
+    Cow::Owned(out)
+}
+
+/// Mark a document that was produced by [`prepare_source`] so the renderer uses
+/// a bat-style header (`filename · language`) and always shows line numbers.
+pub fn mark_source_document(document: &mut Document, path: &Path) {
+    let Some(language) = language_for(path) else {
+        return;
+    };
+    let filename = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| document.title.clone());
+    document.title = filename.clone();
+    for block in &mut document.blocks {
+        if let BlockKind::Code {
+            lang, source_file, ..
+        } = &mut block.kind
+        {
+            *source_file = Some(match lang.as_deref() {
+                Some(lang) => format!("{filename}  ·  {lang}"),
+                None => language.to_string(),
+            });
+        }
+    }
+}
+
+pub fn language_for(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "json" | "jsonc" => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        "toml" => Some("toml"),
+        "ini" | "cfg" | "conf" => Some("ini"),
+        "xml" => Some("xml"),
+        "csv" => Some("csv"),
+        "log" => Some("log"),
+        _ => None,
+    }
+}
+
+fn fence_length(raw: &str) -> usize {
+    let mut longest = 0;
+    let mut current = 0;
+    for character in raw.chars() {
+        if character == '`' {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    if longest < 3 { 3 } else { longest + 1 }
+}
 
 pub fn parse_document(
     text: &str,
@@ -44,6 +121,8 @@ pub fn parse_document(
         path,
         title,
         blocks,
+        source_style: Default::default(),
+        source_changes: Vec::new(),
     }
 }
 
@@ -155,6 +234,7 @@ impl Builder {
                     let block = self.block(BlockKind::Code {
                         lang,
                         text: trimmed,
+                        source_file: None,
                     });
                     blocks.push(block);
                 }
@@ -697,6 +777,41 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn wraps_structured_files_in_a_code_fence() {
+        let source = prepare_source("{\"a\": 1}", Path::new("cfg.json"));
+        assert!(source.starts_with("```json\n"));
+        assert!(source.contains("{\"a\": 1}\n```\n"));
+        let source = prepare_source("key: value\n", Path::new("config.YAML"));
+        assert!(source.starts_with("```yaml\n"));
+        let source = prepare_source("[a]\nb = 1\n", Path::new("config.toml"));
+        assert!(source.starts_with("```toml\n"));
+        matches!(
+            prepare_source("# md\n", Path::new("a.md")),
+            Cow::Borrowed(_)
+        );
+    }
+
+    #[test]
+    fn marks_source_documents_for_bat_style_rendering() {
+        let raw = prepare_source("{\"a\": 1}\n", Path::new("data.json"));
+        let mut doc = parse_document(&raw, None, PathBuf::from("/tmp"), String::new());
+        mark_source_document(&mut doc, Path::new("data.json"));
+        assert_eq!(doc.title, "data.json");
+        assert!(matches!(
+            &doc.blocks[0].kind,
+            BlockKind::Code { source_file: Some(label), .. }
+                if label == "data.json  ·  json"
+        ));
+    }
+
+    #[test]
+    fn uses_a_longer_fence_when_source_contains_backticks() {
+        let source = prepare_source("```\ncode\n```\n", Path::new("a.json"));
+        assert!(source.starts_with("````json\n"));
+        assert!(source.ends_with("````\n"));
     }
 
     #[test]

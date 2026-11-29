@@ -54,19 +54,41 @@ pub struct Chrome {
     pub content: Rect,
 }
 
-fn sidebar_widths(terminal_width: u16, explorer: bool, toc: bool) -> (u16, u16) {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WidthOverrides {
+    pub explorer: Option<u16>,
+    pub toc: Option<u16>,
+    pub content: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarSide {
+    Explorer,
+    Toc,
+}
+
+fn sidebar_widths(
+    terminal_width: u16,
+    explorer: bool,
+    toc: bool,
+    overrides: WidthOverrides,
+) -> (u16, u16) {
     let metrics = metrics();
     let mut left = if explorer {
-        metrics
-            .explorer_width
+        overrides
+            .explorer
+            .or(metrics.explorer_width)
+            .map(|width| width.clamp(metrics.min_sidebar_width, terminal_width))
             .unwrap_or_else(|| (terminal_width / 4).clamp(16, 30))
             .min(terminal_width)
     } else {
         0
     };
     let mut right = if toc {
-        metrics
-            .toc_width
+        overrides
+            .toc
+            .or(metrics.toc_width)
+            .map(|width| width.clamp(metrics.min_sidebar_width, terminal_width))
             .unwrap_or_else(|| (terminal_width / 4).clamp(16, 32))
             .min(terminal_width)
     } else {
@@ -85,22 +107,81 @@ fn sidebar_widths(terminal_width: u16, explorer: bool, toc: bool) -> (u16, u16) 
     (left, right)
 }
 
-pub fn content_width_for(terminal_width: u16, explorer: bool, toc: bool) -> u16 {
-    let (left, right) = sidebar_widths(terminal_width, explorer, toc);
+/// Widest content area that fits the terminal with the current sidebars.
+pub fn max_content_width_for(
+    terminal_width: u16,
+    explorer: bool,
+    toc: bool,
+    overrides: WidthOverrides,
+) -> u16 {
+    let (left, right) = sidebar_widths(terminal_width, explorer, toc, overrides);
     let gaps = u16::from(left > 0) + u16::from(right > 0);
-    let metrics = metrics();
-    if left == 0 && right == 0 {
-        terminal_width
-            .saturating_sub(4)
-            .clamp(1, metrics.max_content_width)
+    let available = if left == 0 && right == 0 {
+        terminal_width.saturating_sub(4)
     } else {
-        terminal_width
-            .saturating_sub(left + right + gaps)
-            .clamp(1, metrics.max_content_width)
+        terminal_width.saturating_sub(left + right + gaps)
+    };
+    available.max(1)
+}
+
+/// Smallest and largest width a sidebar may take while the content keeps
+/// `min_content_width` columns.
+pub fn sidebar_width_range(
+    terminal_width: u16,
+    explorer: bool,
+    toc: bool,
+    overrides: WidthOverrides,
+    side: SidebarSide,
+) -> (u16, u16) {
+    let metrics = metrics();
+    let (left, right) = sidebar_widths(terminal_width, explorer, toc, overrides);
+    let (other, open) = match side {
+        SidebarSide::Explorer => (right, explorer),
+        SidebarSide::Toc => (left, toc),
+    };
+    if !open {
+        return (0, 0);
+    }
+    let gaps = u16::from(explorer) + u16::from(toc);
+    let maximum = terminal_width
+        .saturating_sub(other + gaps + metrics.min_content_width)
+        .max(metrics.min_sidebar_width);
+    (metrics.min_sidebar_width.min(maximum), maximum)
+}
+
+pub fn content_width_for(
+    terminal_width: u16,
+    explorer: bool,
+    toc: bool,
+    overrides: WidthOverrides,
+) -> u16 {
+    let available = max_content_width_for(terminal_width, explorer, toc, overrides);
+    if toc {
+        available.clamp(1, metrics().max_content_width)
+    } else {
+        // Without a TOC allow a wider reading column, but leave margins on both
+        // sides instead of using every terminal column.
+        available.clamp(1, WIDE_CONTENT_WIDTH)
     }
 }
 
-pub fn chrome(area: Rect, explorer: bool, toc: bool) -> Chrome {
+const WIDE_CONTENT_WIDTH: u16 = 160;
+
+/// Columns holding the draggable separators around the content area.
+pub fn content_separators(content: Rect, body: Rect) -> Option<(u16, u16)> {
+    if content.width == 0 || body.height == 0 || body.width < 5 {
+        return None;
+    }
+    let left = content.x.checked_sub(1)?;
+    let right = content.x.checked_add(content.width)?;
+    if left >= body.x && right < body.x.saturating_add(body.width) && right > left {
+        Some((left, right))
+    } else {
+        None
+    }
+}
+
+pub fn chrome(area: Rect, explorer: bool, toc: bool, widths: WidthOverrides) -> Chrome {
     if area.width == 0 || area.height == 0 {
         return Chrome {
             explorer: None,
@@ -109,7 +190,7 @@ pub fn chrome(area: Rect, explorer: bool, toc: bool) -> Chrome {
         };
     }
     let height = area.height.saturating_sub(1);
-    let (left, right) = sidebar_widths(area.width, explorer, toc);
+    let (left, right) = sidebar_widths(area.width, explorer, toc, widths);
     let explorer_rect = (left > 0 && height > 0).then(|| Rect::new(area.x, area.y, left, height));
     let toc_rect = (right > 0 && height > 0).then(|| {
         Rect::new(
@@ -122,11 +203,10 @@ pub fn chrome(area: Rect, explorer: bool, toc: bool) -> Chrome {
     let start = area.x + left + u16::from(left > 0);
     let end = area.x + area.width - right - u16::from(right > 0);
     let available = end.saturating_sub(start);
-    let width = if left == 0 && right == 0 {
-        content_width_for(area.width, explorer, toc)
-    } else {
-        available.clamp(1, metrics().max_content_width)
-    };
+    let width = widths
+        .content
+        .map(|width| width.clamp(1, available))
+        .unwrap_or_else(|| content_width_for(area.width, explorer, toc, widths));
     let x = start + available.saturating_sub(width) / 2;
     Chrome {
         explorer: explorer_rect,
@@ -182,7 +262,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
     draw_tab_bar(frame, app, area);
     let body = body_area(area);
-    let chrome = chrome(body, app.explorer_open, app.toc_open);
+    let chrome = chrome(body, app.explorer_open, app.toc_open, app.width_overrides());
     let (sticky, content) = split_content(chrome.content, app.sticky_heading);
     if let Some(sticky) = sticky {
         draw_sticky_heading(frame, app, sticky);
@@ -192,6 +272,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_content(frame, app, content);
         draw_images(frame, app, content);
     }
+    draw_width_separators(frame, app, chrome.content, body);
     draw_status(frame, app, body);
     draw_hint_bar(frame, app, area);
     if let Some(rect) = chrome.explorer {
@@ -513,6 +594,27 @@ fn draw_hint_bar(frame: &mut Frame, app: &App, area: Rect) {
             .style(Style::default().bg(app.theme.panel_bg)),
         row,
     );
+}
+
+fn draw_width_separators(frame: &mut Frame, app: &App, content: Rect, body: Rect) {
+    let Some((left, right)) = content_separators(content, body) else {
+        return;
+    };
+    let glyph = if app.width_drag.is_some() {
+        "┃"
+    } else {
+        "│"
+    };
+    let style = Style::default().fg(app.theme.border);
+    for column in [left, right] {
+        let lines = (0..body.height)
+            .map(|_| Line::from(Span::styled(glyph, style)))
+            .collect::<Vec<_>>();
+        frame.render_widget(
+            Paragraph::new(lines),
+            Rect::new(column, body.y, 1, body.height),
+        );
+    }
 }
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
@@ -1471,6 +1573,76 @@ mod chrome_tests {
     use super::*;
 
     #[test]
+    fn hides_sidebars_to_use_a_wider_content_column() {
+        let wide = content_width_for(200, false, false, WidthOverrides::default());
+        assert_eq!(wide, WIDE_CONTENT_WIDTH);
+        assert_eq!(
+            max_content_width_for(200, false, false, WidthOverrides::default()),
+            196
+        );
+        let with_toc = content_width_for(200, false, true, WidthOverrides::default());
+        assert!(with_toc <= metrics().max_content_width);
+        assert!(wide > with_toc);
+        assert_eq!(
+            chrome(
+                Rect::new(0, 0, 200, 30),
+                false,
+                false,
+                WidthOverrides::default()
+            )
+            .content
+            .width,
+            wide
+        );
+    }
+
+    #[test]
+    fn chrome_honours_a_custom_content_width() {
+        let body = body_area(Rect::new(0, 0, 200, 30));
+        let chrome = chrome(
+            body,
+            false,
+            false,
+            WidthOverrides {
+                content: Some(140),
+                ..WidthOverrides::default()
+            },
+        );
+        assert_eq!(chrome.content.width, 140);
+        let (left, right) = content_separators(chrome.content, body).unwrap();
+        assert_eq!(left, chrome.content.x - 1);
+        assert_eq!(right, chrome.content.x + chrome.content.width);
+    }
+
+    #[test]
+    fn chrome_honours_sidebar_width_overrides() {
+        let body = body_area(Rect::new(0, 0, 120, 30));
+        let widths = WidthOverrides {
+            explorer: Some(40),
+            toc: Some(35),
+            ..WidthOverrides::default()
+        };
+        let chrome = chrome(body, true, true, widths);
+        assert_eq!(chrome.explorer.unwrap().width, 40);
+        assert_eq!(chrome.toc.unwrap().width, 35);
+        assert!(chrome.content.width <= 120 - 40 - 35 - 2);
+    }
+
+    #[test]
+    fn sidebar_width_range_reserves_the_content_area() {
+        let (min, max) = sidebar_width_range(
+            120,
+            true,
+            true,
+            WidthOverrides::default(),
+            SidebarSide::Explorer,
+        );
+        assert_eq!(min, metrics().min_sidebar_width);
+        assert!(max > min);
+        assert!(max <= 120 - metrics().min_content_width - 30 - 2);
+    }
+
+    #[test]
     fn body_area_leaves_status_and_hint_rows() {
         assert_eq!(body_area(Rect::new(0, 0, 80, 30)), Rect::new(0, 1, 80, 28));
         assert_eq!(body_area(Rect::new(0, 0, 80, 3)), Rect::new(0, 0, 80, 3));
@@ -1517,10 +1689,10 @@ mod chrome_tests {
         for width in [40, 60, 80, 100, 120, 200] {
             for (explorer, toc) in [(false, false), (true, false), (false, true), (true, true)] {
                 let area = Rect::new(0, 0, width, 30);
-                let chrome = chrome(area, explorer, toc);
+                let chrome = chrome(area, explorer, toc, WidthOverrides::default());
                 assert_eq!(
                     chrome.content.width,
-                    content_width_for(width, explorer, toc),
+                    content_width_for(width, explorer, toc, WidthOverrides::default()),
                     "width={width} explorer={explorer} toc={toc}"
                 );
             }

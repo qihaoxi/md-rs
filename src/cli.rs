@@ -26,6 +26,7 @@ use crate::app::{Action, App, AppSettings};
 use crate::cache;
 use crate::config;
 use crate::diagrams;
+use crate::doc::SourceStyle;
 use crate::markdown::parse_document;
 use crate::mdbook;
 use crate::remote;
@@ -93,6 +94,10 @@ struct Args {
     /// Prefix printed lines with 1-based line numbers
     #[arg(long)]
     line_numbers: bool,
+
+    /// Source view style: full, header, numbers or plain (bat-like)
+    #[arg(long, value_name = "STYLE")]
+    style: Option<String>,
 
     /// Print only a 1-based inclusive line range, e.g. 20:80
     #[arg(long, value_name = "START:END")]
@@ -172,6 +177,12 @@ pub fn run() -> Result<()> {
 
     let config = config::Config::load(args.config.as_deref())?;
     let resolved = config.resolve(args.theme.map(ThemeChoice::name))?;
+    let source_style = match args.style.as_deref() {
+        Some(value) => SourceStyle::parse(value).ok_or_else(|| {
+            anyhow::anyhow!("invalid --style `{value}`; use full, header, numbers or plain")
+        })?,
+        None => resolved.source_style,
+    };
     ui::configure_metrics(resolved.metrics);
     let print_width = resolved.print_width;
     let settings = AppSettings {
@@ -186,6 +197,7 @@ pub fn run() -> Result<()> {
         follow_symlinks: resolved.follow_symlinks,
         code_labels: resolved.code_labels,
         code_line_numbers: resolved.code_line_numbers,
+        source_style,
         keymap: resolved.keymap,
     };
 
@@ -209,6 +221,7 @@ pub fn run() -> Result<()> {
                 resolved.code_theme.as_deref(),
                 args.ascii_diagrams,
                 args.no_images,
+                source_style,
                 &args,
             );
         }
@@ -236,6 +249,7 @@ pub fn run() -> Result<()> {
             resolved.code_theme.as_deref(),
             args.ascii_diagrams,
             args.no_images,
+            source_style,
             &args,
         );
     }
@@ -279,6 +293,7 @@ fn run_print(
     code_theme: Option<&str>,
     ascii_diagrams: bool,
     no_images: bool,
+    source_style: SourceStyle,
     args: &Args,
 ) -> Result<()> {
     let (raw, path, base_dir, fallback) = if file == Path::new("-") {
@@ -307,12 +322,18 @@ fn run_print(
         (raw, Some(file.to_path_buf()), base_dir, fallback)
     };
 
-    let raw = if file != Path::new("-") && mdbook::detect(file).is_some() {
+    let expanded = if file != Path::new("-") && mdbook::detect(file).is_some() {
         mdbook::expand_includes(&raw, &base_dir)
     } else {
         raw
     };
-    let document = parse_document(&raw, path, base_dir, fallback);
+    let prepared = crate::markdown::prepare_source(&expanded, file);
+    let mut document = parse_document(&prepared, path, base_dir, fallback);
+    crate::markdown::mark_source_document(&mut document, file);
+    if crate::markdown::language_for(file).is_some() {
+        document.source_style = source_style;
+        document.source_changes = crate::git::changed_lines(file);
+    }
     let width = width.unwrap_or_else(print_width);
     let force_color = std::env::var("CLICOLOR_FORCE").is_ok_and(|value| value != "0");
     let color = !no_color

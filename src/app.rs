@@ -17,7 +17,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::clipboard;
 use crate::diagrams::{self, TextState};
-use crate::doc::{DiagramKind, Document};
+use crate::doc::{DiagramKind, Document, SourceStyle};
 use crate::highlight::Highlighter;
 use crate::images::{self, Slot};
 use crate::keymap::{Command, Keymap};
@@ -221,6 +221,21 @@ pub struct LinkPicker {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidthSide {
+    ContentLeft,
+    ContentRight,
+    Explorer,
+    Toc,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WidthDrag {
+    side: WidthSide,
+    anchor: u16,
+    start: u16,
+}
+
 #[derive(Debug, Clone)]
 pub struct QuickFile {
     pub path: PathBuf,
@@ -280,6 +295,7 @@ pub struct AppSettings {
     pub follow_symlinks: bool,
     pub code_labels: bool,
     pub code_line_numbers: bool,
+    pub source_style: SourceStyle,
     pub keymap: Keymap,
 }
 
@@ -297,6 +313,7 @@ impl Default for AppSettings {
             follow_symlinks: false,
             code_labels: true,
             code_line_numbers: false,
+            source_style: SourceStyle::default(),
             keymap: Keymap::default(),
         }
     }
@@ -323,6 +340,7 @@ pub struct PaletteItem {
 }
 
 const HELP_TIPS: &[(&str, &str)] = &[
+    ("Mouse: drag panel edges", "mouse"),
     ("Mouse: drag selection", "mouse"),
     ("Mouse: double-click word", "mouse"),
     ("Mouse: triple-click line", "mouse"),
@@ -418,6 +436,11 @@ pub struct App {
     pub slots: HashMap<usize, Slot>,
     pub layout: Layout,
     pub content_width: u16,
+    pub content_width_override: Option<u16>,
+    pub explorer_width_override: Option<u16>,
+    pub toc_width_override: Option<u16>,
+    pub width_drag: Option<WidthDrag>,
+    last_width_click: Option<(Instant, WidthSide)>,
     pub terminal_width: u16,
     pub terminal_height: u16,
     pub viewport_height: u16,
@@ -442,6 +465,7 @@ pub struct App {
     pub table_scroll: usize,
     pub code_labels: bool,
     pub code_line_numbers: bool,
+    pub source_style: SourceStyle,
     pub image_zoom: u16,
     pub image_pan: u16,
     pub explorer_open: bool,
@@ -486,7 +510,8 @@ impl App {
     ) -> Result<Self> {
         let raw =
             fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        let (doc, source_label) = parse_path(&path, &raw)?;
+        let (mut doc, source_label) = parse_path(&path, &raw)?;
+        decorate_document(&mut doc, &path, settings.source_style);
         Self::from_document(
             doc,
             source_label,
@@ -551,6 +576,7 @@ impl App {
             follow_symlinks,
             code_labels,
             code_line_numbers,
+            source_style,
             keymap,
         } = settings;
         let mut state = state::State::load();
@@ -569,7 +595,12 @@ impl App {
             .and_then(|saved| saved.toc_open)
             .or(default_toc_open)
             .unwrap_or(state.toc_open);
-        let content_width = ui::content_width_for(terminal_width, explorer_open, toc_open);
+        let content_width = ui::content_width_for(
+            terminal_width,
+            explorer_open,
+            toc_open,
+            ui::WidthOverrides::default(),
+        );
         let viewport_height = terminal_height
             .saturating_sub(if sticky_heading { 4 } else { 3 })
             .max(1);
@@ -610,6 +641,11 @@ impl App {
             slots: HashMap::new(),
             layout: Layout::default(),
             content_width: content_width.max(1),
+            content_width_override: None,
+            explorer_width_override: None,
+            toc_width_override: None,
+            width_drag: None,
+            last_width_click: None,
             terminal_width,
             terminal_height,
             viewport_height,
@@ -634,6 +670,7 @@ impl App {
             table_scroll: 0,
             code_labels,
             code_line_numbers,
+            source_style,
             image_zoom: 100,
             image_pan: 0,
             explorer_open,
@@ -755,13 +792,138 @@ impl App {
         changed
     }
 
+    pub fn width_overrides(&self) -> ui::WidthOverrides {
+        ui::WidthOverrides {
+            explorer: self.explorer_width_override,
+            toc: self.toc_width_override,
+            content: self.content_width_override,
+        }
+    }
+
+    fn desired_content_width(&self, terminal_width: u16) -> u16 {
+        let overrides = self.width_overrides();
+        let default =
+            ui::content_width_for(terminal_width, self.explorer_open, self.toc_open, overrides);
+        let maximum =
+            ui::max_content_width_for(terminal_width, self.explorer_open, self.toc_open, overrides);
+        overrides
+            .content
+            .unwrap_or(default)
+            .clamp(20, maximum.max(20))
+    }
+
+    /// Draggable edge under the pointer, with the width it currently has.
+    fn drag_handle_at(&self, column: u16, row: u16) -> Option<(WidthSide, u16)> {
+        if row < 1 {
+            return None;
+        }
+        let body = ui::body_area(self.terminal_area());
+        let chrome = ui::chrome(
+            body,
+            self.explorer_open,
+            self.toc_open,
+            self.width_overrides(),
+        );
+        if let Some(rect) = chrome.explorer
+            && rect.width >= 4
+            && row >= rect.y
+            && row < rect.y.saturating_add(rect.height)
+            && column == rect.x.saturating_add(rect.width).saturating_sub(1)
+        {
+            return Some((WidthSide::Explorer, rect.width));
+        }
+        if let Some(rect) = chrome.toc
+            && rect.width >= 4
+            && row >= rect.y
+            && row < rect.y.saturating_add(rect.height)
+            && column == rect.x
+        {
+            return Some((WidthSide::Toc, rect.width));
+        }
+        let (left, right) = ui::content_separators(chrome.content, body)?;
+        if column == left {
+            Some((WidthSide::ContentLeft, chrome.content.width))
+        } else if column == right {
+            Some((WidthSide::ContentRight, chrome.content.width))
+        } else {
+            None
+        }
+    }
+
+    fn width_drag_move(&mut self, column: u16) {
+        let Some(drag) = self.width_drag else {
+            return;
+        };
+        let delta = i32::from(column) - i32::from(drag.anchor);
+        match drag.side {
+            WidthSide::ContentLeft | WidthSide::ContentRight => {
+                let maximum = ui::max_content_width_for(
+                    self.terminal_width,
+                    self.explorer_open,
+                    self.toc_open,
+                    self.width_overrides(),
+                );
+                let width = width_from_drag(drag.side, drag.anchor, drag.start, column, maximum);
+                self.content_width_override = Some(width);
+                self.set_content_width(width);
+            }
+            WidthSide::Explorer | WidthSide::Toc => {
+                let side = match drag.side {
+                    WidthSide::Explorer => ui::SidebarSide::Explorer,
+                    _ => ui::SidebarSide::Toc,
+                };
+                let (minimum, maximum) = ui::sidebar_width_range(
+                    self.terminal_width,
+                    self.explorer_open,
+                    self.toc_open,
+                    self.width_overrides(),
+                    side,
+                );
+                let next = match drag.side {
+                    WidthSide::Explorer => i32::from(drag.start) + delta,
+                    _ => i32::from(drag.start) - delta,
+                };
+                let width = next.clamp(i32::from(minimum), i32::from(maximum.max(minimum))) as u16;
+                match drag.side {
+                    WidthSide::Explorer => self.explorer_width_override = Some(width),
+                    _ => self.toc_width_override = Some(width),
+                }
+                let content = self.desired_content_width(self.terminal_width);
+                self.set_content_width(content);
+            }
+        }
+    }
+
+    fn reset_width(&mut self, side: WidthSide) {
+        match side {
+            WidthSide::ContentLeft | WidthSide::ContentRight => {
+                self.content_width_override = None;
+                let width = self.desired_content_width(self.terminal_width);
+                self.set_content_width(width);
+                self.message = Some(format!("content width reset to {width}"));
+            }
+            WidthSide::Explorer => {
+                self.explorer_width_override = None;
+                let width = self.desired_content_width(self.terminal_width);
+                self.set_content_width(width);
+                self.message = Some("file tree width reset".to_string());
+            }
+            WidthSide::Toc => {
+                self.toc_width_override = None;
+                let width = self.desired_content_width(self.terminal_width);
+                self.set_content_width(width);
+                self.message = Some("TOC width reset".to_string());
+            }
+        }
+    }
+
     pub fn resize(&mut self, terminal_width: u16, terminal_height: u16) {
         self.terminal_width = terminal_width;
         self.terminal_height = terminal_height;
         self.viewport_height = terminal_height
             .saturating_sub(if self.sticky_heading { 4 } else { 3 })
             .max(1);
-        let width = ui::content_width_for(terminal_width, self.explorer_open, self.toc_open);
+        let width = self.desired_content_width(terminal_width);
         self.set_content_width(width);
         self.clamp_scroll();
         if self.focus == Focus::Content {
@@ -1342,6 +1504,10 @@ impl App {
 
     pub fn on_mouse(&mut self, event: MouseEvent) -> bool {
         if matches!(event.kind, MouseEventKind::Moved) {
+            if self.width_drag.is_some() {
+                self.width_drag_move(event.column);
+                return true;
+            }
             let link = if self.palette.is_some()
                 || self.search.prompt
                 || self.link_picker.is_some()
@@ -1362,6 +1528,45 @@ impl App {
                 return true;
             }
             return false;
+        }
+        if let Some(drag) = self.width_drag {
+            match event.kind {
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    self.width_drag_move(event.column);
+                    return true;
+                }
+                MouseEventKind::Up(MouseButton::Left) => {
+                    self.width_drag = None;
+                    self.message = None;
+                    return true;
+                }
+                _ => {}
+            }
+            let _ = drag;
+        }
+        if matches!(event.kind, MouseEventKind::Down(MouseButton::Left))
+            && let Some((side, start)) = self.drag_handle_at(event.column, event.row)
+        {
+            let now = Instant::now();
+            if self.last_width_click.is_some_and(|(when, previous)| {
+                previous == side && now.duration_since(when) < Duration::from_millis(450)
+            }) {
+                self.last_width_click = None;
+                self.width_drag = None;
+                self.reset_width(side);
+                return true;
+            }
+            self.last_width_click = Some((now, side));
+            self.width_drag = Some(WidthDrag {
+                side,
+                anchor: event.column,
+                start,
+            });
+            self.message = Some(format!(
+                "dragging {} width · double-click to reset",
+                width_label(side)
+            ));
+            return true;
         }
         if self.palette.is_some() {
             match event.kind {
@@ -1603,7 +1808,12 @@ impl App {
     }
 
     fn content_rect(&self) -> Rect {
-        let chrome = ui::chrome(self.body_area(), self.explorer_open, self.toc_open);
+        let chrome = ui::chrome(
+            self.body_area(),
+            self.explorer_open,
+            self.toc_open,
+            self.width_overrides(),
+        );
         ui::split_content(chrome.content, self.sticky_heading).1
     }
 
@@ -1612,7 +1822,12 @@ impl App {
     }
 
     fn handle_panel_click(&mut self, column: u16, row: u16) -> bool {
-        let chrome = ui::chrome(self.body_area(), self.explorer_open, self.toc_open);
+        let chrome = ui::chrome(
+            self.body_area(),
+            self.explorer_open,
+            self.toc_open,
+            self.width_overrides(),
+        );
         if let Some(rect) = chrome.explorer
             && point_in(rect, column, row)
         {
@@ -1660,7 +1875,12 @@ impl App {
     }
 
     fn mouse_scroll_at(&mut self, delta: isize, column: u16, row: u16) {
-        let chrome = ui::chrome(self.body_area(), self.explorer_open, self.toc_open);
+        let chrome = ui::chrome(
+            self.body_area(),
+            self.explorer_open,
+            self.toc_open,
+            self.width_overrides(),
+        );
         if chrome
             .explorer
             .is_some_and(|rect| point_in(rect, column, row))
@@ -2465,7 +2685,7 @@ impl App {
         } else if self.focus == Focus::Explorer {
             self.focus = Focus::Content;
         }
-        let width = ui::content_width_for(self.terminal_width, self.explorer_open, self.toc_open);
+        let width = self.desired_content_width(self.terminal_width);
         self.set_content_width(width);
     }
 
@@ -2477,7 +2697,7 @@ impl App {
         } else if self.focus == Focus::Toc {
             self.focus = Focus::Content;
         }
-        let width = ui::content_width_for(self.terminal_width, self.explorer_open, self.toc_open);
+        let width = self.desired_content_width(self.terminal_width);
         self.set_content_width(width);
     }
 
@@ -4139,7 +4359,8 @@ impl App {
     fn load_path(&mut self, path: &Path) -> Result<()> {
         let raw =
             fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-        let (doc, label) = parse_path(path, &raw)?;
+        let (mut doc, label) = parse_path(path, &raw)?;
+        decorate_document(&mut doc, path, self.source_style);
         self.apply_document(doc, label, None)?;
         if let Some(url) = self.state.remote_alias(path).map(str::to_string) {
             self.set_source_alias(url);
@@ -4308,8 +4529,7 @@ impl App {
                 self.toc_open = open;
             }
         }
-        self.content_width =
-            ui::content_width_for(self.terminal_width, self.explorer_open, self.toc_open);
+        self.content_width = self.desired_content_width(self.terminal_width);
         self.slots.clear();
         self.texts.clear();
         self.pending = 0;
@@ -4999,6 +5219,33 @@ fn protocol_name(picker: &Picker) -> &'static str {
     }
 }
 
+fn width_label(side: WidthSide) -> &'static str {
+    match side {
+        WidthSide::ContentLeft | WidthSide::ContentRight => "content",
+        WidthSide::Explorer => "file tree",
+        WidthSide::Toc => "TOC",
+    }
+}
+
+fn width_from_drag(side: WidthSide, anchor: u16, start: u16, column: u16, maximum: u16) -> u16 {
+    // The content column is centred, so growing it by N moves each edge by
+    // N/2. Doubling the delta keeps the separator under the pointer instead of
+    // drifting away at half speed.
+    let delta = (i32::from(column) - i32::from(anchor)) * 2;
+    let next = match side {
+        WidthSide::ContentLeft => i32::from(start) - delta,
+        _ => i32::from(start) + delta,
+    };
+    next.clamp(20, i32::from(maximum.max(20))) as u16
+}
+
+fn decorate_document(doc: &mut Document, path: &Path, style: SourceStyle) {
+    if crate::markdown::language_for(path).is_some() {
+        doc.source_style = style;
+        doc.source_changes = crate::git::changed_lines(path);
+    }
+}
+
 fn parse_path(path: &Path, raw: &str) -> Result<(Document, String)> {
     let absolute = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let base_dir = absolute
@@ -5014,12 +5261,14 @@ fn parse_path(path: &Path, raw: &str) -> Result<(Document, String)> {
         .unwrap_or(path)
         .display()
         .to_string();
-    let raw = if mdbook::detect(&absolute).is_some() {
+    let expanded = if mdbook::detect(&absolute).is_some() {
         Cow::Owned(mdbook::expand_includes(raw, &base_dir))
     } else {
         Cow::Borrowed(raw)
     };
-    let doc = parse_document(&raw, Some(absolute), base_dir, fallback);
+    let prepared = crate::markdown::prepare_source(&expanded, path);
+    let mut doc = parse_document(&prepared, Some(absolute), base_dir, fallback);
+    crate::markdown::mark_source_document(&mut doc, path);
     Ok((doc, source_label))
 }
 
@@ -5073,6 +5322,43 @@ mod tests {
             Some(8)
         );
         assert!(code_block_in_view(&blocks, 20, 4).is_none());
+    }
+
+    #[test]
+    fn width_drag_resizes_from_either_separator() {
+        // The dragged edge tracks the pointer one column per column.
+        assert_eq!(
+            width_from_drag(WidthSide::ContentRight, 20, 160, 21, 196),
+            162
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentLeft, 20, 160, 21, 196),
+            158
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentRight, 20, 160, 30, 196),
+            180
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentLeft, 20, 160, 30, 196),
+            140
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentRight, 20, 160, 10, 196),
+            140
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentRight, 20, 160, 190, 196),
+            196
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentLeft, 20, 160, 1, 196),
+            196
+        );
+        assert_eq!(
+            width_from_drag(WidthSide::ContentLeft, 20, 160, 190, 196),
+            20
+        );
     }
 
     #[test]

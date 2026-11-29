@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use ratatui::style::Color;
 use serde::Deserialize;
 
+use crate::doc::SourceStyle;
 use crate::highlight;
 use crate::keymap::Keymap;
 use crate::theme::Theme;
@@ -34,6 +35,7 @@ pub struct UiConfig {
     pub follow_symlinks: Option<bool>,
     pub code_labels: Option<bool>,
     pub code_line_numbers: Option<bool>,
+    pub source_style: Option<String>,
     pub toc_max_level: Option<u8>,
     pub sticky_heading: Option<bool>,
     pub print_width: Option<u16>,
@@ -75,6 +77,7 @@ pub struct ResolvedConfig {
     pub follow_symlinks: bool,
     pub code_labels: bool,
     pub code_line_numbers: bool,
+    pub source_style: SourceStyle,
     pub toc_max_level: u8,
     pub sticky_heading: bool,
     pub print_width: Option<u16>,
@@ -153,6 +156,14 @@ impl Config {
         let follow_symlinks = self.ui.follow_symlinks.unwrap_or(false);
         let code_labels = self.ui.code_labels.unwrap_or(true);
         let code_line_numbers = self.ui.code_line_numbers.unwrap_or(false);
+        let source_style = match self.ui.source_style.as_deref() {
+            Some(value) => SourceStyle::parse(value).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "invalid ui.source_style `{value}`; use full, header, numbers or plain"
+                )
+            })?,
+            None => SourceStyle::default(),
+        };
         let toc_max_level = self.ui.toc_max_level.unwrap_or(0);
         if toc_max_level > 6 {
             bail!("ui.toc_max_level must be between 0 and 6");
@@ -177,6 +188,7 @@ impl Config {
             follow_symlinks,
             code_labels,
             code_line_numbers,
+            source_style,
             toc_max_level,
             sticky_heading,
             print_width,
@@ -318,6 +330,7 @@ show_hidden = true
 follow_symlinks = true
 code_labels = false
 code_line_numbers = true
+source_style = "plain"
 [theme]
 accent = "#ff0000"
 [keys]
@@ -335,6 +348,7 @@ help = ["F1"]
         assert!(resolved.follow_symlinks);
         assert!(!resolved.code_labels);
         assert!(resolved.code_line_numbers);
+        assert_eq!(resolved.source_style, SourceStyle::Plain);
         assert!(!resolved.sticky_heading);
         assert_eq!(
             resolved.keymap.command(&crossterm::event::KeyEvent::new(

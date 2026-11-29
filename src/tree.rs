@@ -570,9 +570,12 @@ fn should_skip_dir(path: &Path) -> bool {
 
 fn is_document(path: &Path) -> bool {
     path.extension().is_some_and(|extension| {
-        ["md", "markdown", "mdown", "mkd", "txt"]
-            .iter()
-            .any(|known| extension.eq_ignore_ascii_case(known))
+        [
+            "md", "markdown", "mdown", "mkd", "txt", "json", "jsonc", "yaml", "yml", "toml", "ini",
+            "cfg", "conf", "xml", "csv", "log",
+        ]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
     })
 }
 
@@ -588,6 +591,9 @@ mod tests {
         fs::create_dir_all(root.join("other")).unwrap();
         fs::write(root.join("a.md"), "# a\n").unwrap();
         fs::write(root.join("b.txt"), "b\n").unwrap();
+        fs::write(root.join("data.json"), "{}\n").unwrap();
+        fs::write(root.join("config.yaml"), "a: 1\n").unwrap();
+        fs::write(root.join("settings.toml"), "[package]\n").unwrap();
         fs::write(root.join("ignore.png"), "not a document").unwrap();
         fs::write(root.join(".hidden.md"), "hidden\n").unwrap();
         fs::write(root.join("sub/c.md"), "# c\n").unwrap();
@@ -600,6 +606,9 @@ mod tests {
         let docs = collect_documents(&root);
         assert!(docs.contains(&root.join("a.md")));
         assert!(docs.contains(&root.join("b.txt")));
+        assert!(docs.contains(&root.join("data.json")));
+        assert!(docs.contains(&root.join("config.yaml")));
+        assert!(docs.contains(&root.join("settings.toml")));
         assert!(docs.contains(&root.join("sub/c.md")));
         assert!(!docs.iter().any(|path| path.ends_with(".hidden.md")));
         assert_eq!(default_document(&root), Some(root.join("a.md")));
@@ -615,6 +624,7 @@ mod tests {
         assert_eq!(selected.path, current);
         assert!(tree.entries.iter().any(|entry| entry.name == "a.md"));
         assert!(tree.entries.iter().any(|entry| entry.name == "b.txt"));
+        assert!(tree.entries.iter().any(|entry| entry.name == "data.json"));
         assert!(!tree.entries.iter().any(|entry| entry.name == "ignore.png"));
         assert!(!tree.entries.iter().any(|entry| entry.name == ".hidden.md"));
         assert!(!tree.entries.iter().any(|entry| entry.name == "other"));

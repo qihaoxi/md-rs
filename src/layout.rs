@@ -134,6 +134,8 @@ struct Renderer<'a> {
     theme: &'a Theme,
     highlighter: &'a Highlighter,
     pending_marker: Option<Marker>,
+    source_style: crate::doc::SourceStyle,
+    source_changes: Vec<usize>,
 }
 
 pub fn layout_document(
@@ -171,6 +173,8 @@ pub fn layout_document_limited(
         theme,
         highlighter,
         pending_marker: None,
+        source_style: document.source_style,
+        source_changes: document.source_changes.clone(),
     };
     let ctx = Ctx {
         prefix: String::new(),
@@ -210,7 +214,11 @@ impl<'a> Renderer<'a> {
                 self.render_heading(*level, content, id.as_deref(), ctx);
             }
             BlockKind::Paragraph { content } => self.render_paragraph(content, ctx),
-            BlockKind::Code { lang, text } => self.render_code(lang.as_deref(), text, ctx),
+            BlockKind::Code {
+                lang,
+                text,
+                source_file,
+            } => self.render_code(lang.as_deref(), source_file.as_deref(), text, ctx),
             BlockKind::Diagram {
                 kind,
                 source,
@@ -346,15 +354,22 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn render_code(&mut self, lang: Option<&str>, text: &str, ctx: &Ctx) {
+    fn render_code(
+        &mut self,
+        lang: Option<&str>,
+        source_file: Option<&str>,
+        text: &str,
+        ctx: &Ctx,
+    ) {
         if !ctx.tight {
             self.ensure_blank();
         }
         let start = self.out.len();
         let width = ctx.width.max(1);
         let panel_style = Style::default().bg(self.theme.code_bg);
-        if self.cfg.code_labels {
-            let label = lang.unwrap_or("code");
+        let source_view = source_file.is_some();
+        if self.cfg.code_labels || (source_view && self.source_style.header()) {
+            let label = source_file.or(lang).unwrap_or("code");
             let mut text = format!(" {label} ");
             let used = UnicodeWidthStr::width(text.as_str());
             if used < width as usize {
@@ -378,13 +393,19 @@ impl<'a> Renderer<'a> {
         } else {
             self.push_prefixed(Line::from(" ".repeat(width)).style(panel_style), ctx);
         }
-        let number_width = if self.cfg.code_line_numbers {
+        let numbered = if source_view {
+            self.source_style.numbers()
+        } else {
+            self.cfg.code_line_numbers
+        };
+        let number_width = if numbered {
             text.lines().count().max(1).to_string().len()
         } else {
             0
         };
+        let markers = source_view && numbered && !self.source_changes.is_empty();
         let gutter = if number_width > 0 {
-            number_width + 3
+            number_width + 3 + usize::from(markers)
         } else {
             0
         };
@@ -408,14 +429,26 @@ impl<'a> Renderer<'a> {
             if number_width == 0 {
                 self.push_prefixed(line, ctx);
             } else {
-                let mut spans = vec![Span::styled(
+                let mut spans = Vec::new();
+                if markers {
+                    let changed = self.source_changes.binary_search(&(index + 1)).is_ok();
+                    spans.push(Span::styled(
+                        if changed { "│" } else { " " },
+                        Style::default().bg(self.theme.code_bg).fg(if changed {
+                            self.theme.accent
+                        } else {
+                            self.theme.faint
+                        }),
+                    ));
+                }
+                spans.push(Span::styled(
                     format!(
                         "{:>number_width$} │ ",
                         index + 1,
                         number_width = number_width
                     ),
                     Style::default().bg(self.theme.code_bg).fg(self.theme.faint),
-                )];
+                ));
                 spans.extend(line.spans);
                 self.push_prefixed(Line::from(spans).style(panel_style), ctx);
             }
