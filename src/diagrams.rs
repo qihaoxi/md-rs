@@ -84,7 +84,16 @@ fn first_error_line(combined: &str) -> String {
         .or_else(|| lines.iter().find(|line| !line.starts_with("at ")))
         .copied()
         .unwrap_or("render failed");
-    line.chars().take(300).collect()
+    // An uncaught JVM exception only shows the class; add the top frame so the
+    // failing PlantUML component is visible without the full stack trace.
+    let frame = lines.iter().find(|line| line.starts_with("at "));
+    let message = match frame {
+        Some(frame) if line.starts_with("Exception in thread") => {
+            format!("{line} ({})", frame.trim_start_matches("at "))
+        }
+        _ => line.to_string(),
+    };
+    message.chars().take(300).collect()
 }
 
 /// Where a replacement jar should be placed, shown as `~/...`.
@@ -138,15 +147,89 @@ enum PlantumlProgram {
     Executable(PathBuf),
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn plantuml_command() -> Command {
-    match plantuml_program() {
+    let mut command = match plantuml_program() {
         PlantumlProgram::Jar(path) => {
             let mut command = Command::new("java");
             command.arg("-jar").arg(path);
             command
         }
         PlantumlProgram::Executable(path) => Command::new(path),
+    };
+    // A stale `GRAPHVIZ_DOT` makes the text exporter abort with
+    // `IllegalStateException` for class diagrams, while PNG rendering still
+    // works. Ignore the variable when it points nowhere so PlantUML falls back
+    // to its own layout instead of failing.
+    if let Some(dot) = std::env::var_os("GRAPHVIZ_DOT")
+        && !is_executable_file(Path::new(&dot))
+    {
+        command.env_remove("GRAPHVIZ_DOT");
     }
+    command
+}
+
+/// Graphviz status for `--doctor`.
+pub fn graphviz_report() -> String {
+    let mut parts = Vec::new();
+    match std::env::var_os("GRAPHVIZ_DOT") {
+        Some(value) => {
+            let path = PathBuf::from(&value);
+            if is_executable_file(&path) {
+                match executable_version(&path) {
+                    Some(version) => {
+                        parts.push(format!("GRAPHVIZ_DOT={} ({version})", path.display()));
+                    }
+                    None => parts.push(format!(
+                        "GRAPHVIZ_DOT={} (not runnable; text diagrams fall back to smetana)",
+                        path.display()
+                    )),
+                }
+            } else {
+                parts.push(format!(
+                    "GRAPHVIZ_DOT={} (missing or not executable; ignored)",
+                    path.display()
+                ));
+            }
+        }
+        None => parts.push("GRAPHVIZ_DOT not set".to_string()),
+    }
+    match find_in_path("dot") {
+        Some(path) => {
+            parts.push(format!("dot={}", path.display()));
+            if let Some(version) = executable_version(&path) {
+                parts.push(version);
+            }
+        }
+        None => parts.push("dot not found (PlantUML uses its built-in layout)".to_string()),
+    }
+    parts.join(" · ")
+}
+
+fn executable_version(path: &Path) -> Option<String> {
+    let output = Command::new(path).arg("-V").output().ok()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }
 
 fn plantuml_program() -> PlantumlProgram {
@@ -273,7 +356,7 @@ pub fn plantuml_version_report() -> String {
     let mut command = plantuml_command();
     command.arg("-version");
     match command.output() {
-        Ok(output) if output.status.success() => {
+        Ok(output) => {
             let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
             text.push_str(&String::from_utf8_lossy(&output.stderr));
             let line = text
@@ -281,9 +364,18 @@ pub fn plantuml_version_report() -> String {
                 .map(str::trim)
                 .find(|line| !line.is_empty())
                 .unwrap_or("(no version output)");
-            format!("{label} — {line}")
+            // PlantUML still prints its version when Graphviz checks fail, and
+            // exits 16 with `Error: Dot executable does not exist`.
+            let error = text
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("Error:"));
+            match error {
+                Some(error) => format!("{label} — {line} ({error})"),
+                None if output.status.success() => format!("{label} — {line}"),
+                None => format!("{label} — {line} (exited with {})", output.status),
+            }
         }
-        Ok(output) => format!("{label} exited with {}", output.status),
         Err(_) => format!("{label} not found (install PlantUML or set MD_RS_PLANTUML)"),
     }
 }
@@ -469,9 +561,17 @@ fn mermaid_node_label(token: &str) -> String {
     token.to_string()
 }
 
-fn run_plantuml_text(flag: &str, extra_args: &[String], source: &str) -> Result<String> {
+fn run_plantuml_text(
+    flag: &str,
+    extra_args: &[String],
+    source: &str,
+    drop_graphviz_dot: bool,
+) -> Result<String> {
     let label = plantuml_label();
     let mut command = plantuml_command();
+    if drop_graphviz_dot {
+        command.env_remove("GRAPHVIZ_DOT");
+    }
     command
         .args([flag, "-pipe"])
         .args(extra_args)
@@ -544,11 +644,53 @@ fn render_plantuml_text(source: &str) -> Result<String> {
     let source = ensure_plantuml_wrapper(source);
     // PlantUML's text backend cannot draw every diagram (activity `fork` inside
     // `partition` fails with `height=0.0`), so a failure is reported and the
-    // caller falls back to the raster image.
-    let text = run_plantuml_text(flag, &extra_args, &source)?;
+    // caller falls back to the raster image. Class diagrams additionally need
+    // Graphviz; retry with PlantUML's built-in layout before giving up.
+    let text = match run_plantuml_text(flag, &extra_args, &source, false) {
+        Ok(text) => text,
+        Err(error) => {
+            let message = format!("{error:#}");
+            let graphviz = message.contains("IllegalStateException")
+                || message.contains("Graphviz")
+                || message.contains("graphviz")
+                || message.contains("Stream closed");
+            if graphviz {
+                let rewritten = with_smetana_layout(&source);
+                match run_plantuml_text(flag, &extra_args, &rewritten, true) {
+                    Ok(text) => text,
+                    Err(_) => return Err(error),
+                }
+            } else {
+                return Err(error);
+            }
+        }
+    };
     fs::write(&output, &text)
         .with_context(|| format!("cannot cache PlantUML text at {}", output.display()))?;
     Ok(text)
+}
+
+/// Force PlantUML's built-in layout (`smetana`). The text exporter otherwise
+/// shells out to Graphviz for class diagrams and aborts with
+/// `IllegalStateException` when `dot` is missing or broken.
+fn with_smetana_layout(source: &str) -> String {
+    if source.contains("!pragma layout") {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len() + 24);
+    let mut inserted = false;
+    for line in source.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if !inserted && line.trim_start().starts_with("@start") {
+            out.push_str("!pragma layout smetana\n");
+            inserted = true;
+        }
+    }
+    if !inserted {
+        out.insert_str(0, "!pragma layout smetana\n");
+    }
+    out
 }
 
 /// Render a diagram to a PNG in the cache and return its path.
@@ -881,5 +1023,32 @@ mod tests {
     fn error_line_skips_plantuml_banner() {
         let line = first_error_line("ERROR\n1\njava.lang.RuntimeException: boom\n\tat foo\n");
         assert_eq!(line, "java.lang.RuntimeException: boom");
+    }
+
+    #[test]
+    fn jvm_crash_message_names_the_component() {
+        let stderr = "Exception in thread \"main\" java.lang.IllegalStateException\n\
+                      \tat net.sourceforge.plantuml.dot.AbstractGraphviz.createFile3(AbstractGraphviz.java:102)\n\
+                      \tat net.sourceforge.plantuml.dot.CucaDiagramTxtMaker.<init>(CucaDiagramTxtMaker.java:130)\n";
+        let message = plantuml_failure("exit status: 1", stderr, "", "@startuml\nclass A\n@enduml");
+        assert!(message.contains("IllegalStateException"), "{message}");
+        assert!(
+            message.contains("AbstractGraphviz.createFile3"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn smetana_retry_inserts_the_pragma_once() {
+        let source = "@startuml\nclass A\n@enduml\n";
+        let rewritten = with_smetana_layout(source);
+        assert!(
+            rewritten.starts_with("@startuml\n!pragma layout smetana\nclass A\n"),
+            "{rewritten}"
+        );
+        assert_eq!(rewritten.matches("!pragma layout").count(), 1);
+
+        let custom = "@startuml\n!pragma layout elk\nclass A\n@enduml\n";
+        assert_eq!(with_smetana_layout(custom), custom);
     }
 }

@@ -87,6 +87,7 @@
 - [x] 图片 zoom/pan、远程图片、GIF 动画
 - [x] Mermaid ASCII 后端
 - [x] PlantUML 文本图失败时自动回退图片，错误信息带上真实报错与 `@start...` 图类型
+- [x] Graphviz 缺失或 `GRAPHVIZ_DOT` 失效时自动忽略坏值并用内置布局（smetana）重试文本图
 
 ### 11. 终端体验 [x]
 - [x] 底部常驻快捷键提示

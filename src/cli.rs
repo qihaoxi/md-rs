@@ -771,6 +771,7 @@ fn doctor(image_protocol: &str) -> Result<()> {
         std::env::var("LC_ALL").unwrap_or_else(|_| "-".to_string()),
         std::env::var("LC_CTYPE").unwrap_or_else(|_| "-".to_string())
     );
+    let _ = writeln!(report, "graphviz: {}", diagrams::graphviz_report());
     match which("mmdc") {
         Some(path) => {
             let _ = writeln!(report, "mmdc: {} ({})", path.display(), version_of(&path));

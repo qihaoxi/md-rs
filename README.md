@@ -301,6 +301,12 @@ PlantUML 文本后端画不了某些图（例如 `partition` 里的 `fork` 活�
 `height=0.0`）时，md-rs 会自动改用图片显示，并在状态栏说明切换原因；错误信息会带上
 真实报错和图表类型（如 `@startsdl`），不再只说“不支持该图类型”。
 
+如果文本图报 `IllegalStateException ... AbstractGraphviz`，通常是 `GRAPHVIZ_DOT`
+指向了不存在或不可执行的 `dot`：class/component 等图需要 Graphviz 布局，而 PNG
+渲染仍能成功，所以容易误判。新版会自动忽略无效的 `GRAPHVIZ_DOT`，并在失败时用
+PlantUML 内置布局（`!pragma layout smetana`）重试；也可以手动 `unset GRAPHVIZ_DOT`
+或安装 `graphviz`。
+
 ## 终端图片协议
 
 启动时会通过 `ratatui-image` 查询终端能力（kitty / iTerm2 / sixel / font size），
@@ -314,8 +320,8 @@ md-rs --no-images README.md      # 完全关闭图片/图表
 ```
 
 `--doctor` 会打印探测结果、字体像素尺寸、PlantUML / mmdc / npx 是否存在、
-PNG 与**文本图**各试渲染一张的结果、Java 版本、locale，以及图表缓存目录。
-排查“文本图失败但图片正常”时先看 `plantuml text:` 这一行。
+PNG 与**文本图**各试渲染一张的结果、Java 版本、locale、Graphviz 状态，
+以及图表缓存目录。排查“文本图失败但图片正常”时先看 `plantuml text:` 和 `graphviz:`。
 
 ## 快捷键
 
