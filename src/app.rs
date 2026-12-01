@@ -754,7 +754,7 @@ impl App {
             return;
         }
         self.pending = self.pending.saturating_sub(1);
-        let mut fallback: Option<DiagramKind> = None;
+        let mut fallback: Option<(DiagramKind, String)> = None;
         match (result.kind, result.outcome) {
             (ResultKind::Image, Ok(Outcome::Image(image))) => {
                 if let Some(slot) = self.slots.get_mut(&result.id) {
@@ -775,6 +775,14 @@ impl App {
                 }
             }
             (ResultKind::Text, Err(error)) => {
+                let detail: String = error
+                    .lines()
+                    .next()
+                    .unwrap_or("render failed")
+                    .trim()
+                    .chars()
+                    .take(80)
+                    .collect();
                 self.texts
                     .insert(result.id, TextState::Failed(error.clone()));
                 // Text rendering can fail on diagrams that raster rendering
@@ -788,14 +796,14 @@ impl App {
                         .is_some_and(|slot| slot.is_ready())
                 {
                     self.queue_diagram_image(result.id, kind, source);
-                    fallback = Some(kind);
+                    fallback = Some((kind, detail));
                 }
             }
             _ => {}
         }
-        if let Some(kind) = fallback {
+        if let Some((kind, detail)) = fallback {
             self.message = Some(format!(
-                "{} text render failed; rendering the image instead",
+                "{} text failed ({detail}); showing the image",
                 kind.label()
             ));
         } else if let Some(error) = match (result.kind, &self.slots.get(&result.id)) {

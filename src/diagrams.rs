@@ -299,6 +299,19 @@ pub fn mermaid_available() -> bool {
     std::env::var_os("MD_RS_MERMAID_NPX").is_some() && find_in_path("npx").is_some()
 }
 
+/// Whether PlantUML's text backend works in this environment, for `--doctor`.
+pub fn plantuml_text_probe() -> String {
+    // Include the pid so the probe is not served from the text cache.
+    let source = format!(
+        "@startuml\n用户 -> 系统: 文本渲染探测 {}\n@enduml",
+        std::process::id()
+    );
+    match render_text(DiagramKind::PlantUml, &source) {
+        Ok(text) => format!("ok ({} lines)", text.lines().count()),
+        Err(error) => format!("failed: {error:#}"),
+    }
+}
+
 /// Render a diagram as terminal text (PlantUML's `-tutxt` / `-ttxt` mode).
 pub fn render_text(kind: DiagramKind, source: &str) -> Result<String> {
     match kind {

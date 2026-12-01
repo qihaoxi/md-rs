@@ -758,6 +758,19 @@ fn doctor(image_protocol: &str) -> Result<()> {
             Err(error) => format!("failed: {error:#}"),
         }
     );
+    let _ = writeln!(report, "plantuml text: {}", diagrams::plantuml_text_probe());
+    let _ = writeln!(
+        report,
+        "java: {}",
+        java_version().unwrap_or_else(|| "not found".to_string())
+    );
+    let _ = writeln!(
+        report,
+        "locale: LANG={} LC_ALL={} LC_CTYPE={}",
+        std::env::var("LANG").unwrap_or_else(|_| "-".to_string()),
+        std::env::var("LC_ALL").unwrap_or_else(|_| "-".to_string()),
+        std::env::var("LC_CTYPE").unwrap_or_else(|_| "-".to_string())
+    );
     match which("mmdc") {
         Some(path) => {
             let _ = writeln!(report, "mmdc: {} ({})", path.display(), version_of(&path));
@@ -805,6 +818,19 @@ fn protocol_label(protocol: ProtocolType) -> &'static str {
         ProtocolType::Kitty => "kitty",
         ProtocolType::Iterm2 => "iterm2",
     }
+}
+
+fn java_version() -> Option<String> {
+    let output = Command::new("java").arg("-version").output().ok()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }
 
 fn which(name: &str) -> Option<PathBuf> {
