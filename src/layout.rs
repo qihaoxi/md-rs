@@ -1853,6 +1853,106 @@ mod tests {
     }
 
     #[test]
+    fn failed_text_diagram_falls_back_to_the_image() {
+        let doc = parse_document(
+            "```plantuml\n@startuml\nA -> B\n@enduml\n```\n",
+            None,
+            std::env::temp_dir(),
+            "title".to_string(),
+        );
+        let mut slots = HashMap::new();
+        slots.insert(
+            doc.blocks[0].id,
+            Slot::loading(
+                "diagram".to_string(),
+                String::new(),
+                Some(DiagramKind::PlantUml),
+                None,
+            ),
+        );
+        let mut texts = HashMap::new();
+        texts.insert(
+            doc.blocks[0].id,
+            TextState::Failed("PlantUML failed: height=0.0".to_string()),
+        );
+        let theme = Theme::dark();
+        let highlighter = Highlighter::new(false);
+        let layout = layout_document(
+            &doc,
+            LayoutConfig {
+                width: 40,
+                mode: RenderMode::Tui,
+                font: FontSize::new(10, 20),
+                images: true,
+                ascii_diagrams: true,
+                allow_forced_ascii: true,
+                wrap_code: true,
+                image_zoom: 100,
+                code_scroll: 0,
+                code_labels: true,
+                code_line_numbers: false,
+            },
+            &slots,
+            &texts,
+            &theme,
+            &highlighter,
+        );
+        let text = layout
+            .lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("loading plantuml diagram"), "text={text:?}");
+        assert!(!text.contains("height=0.0"), "text={text:?}");
+    }
+
+    #[test]
+    fn failed_text_diagram_keeps_the_error_without_images() {
+        let doc = parse_document(
+            "```plantuml\n@startuml\nA -> B\n@enduml\n```\n",
+            None,
+            std::env::temp_dir(),
+            "title".to_string(),
+        );
+        let slots = HashMap::new();
+        let mut texts = HashMap::new();
+        texts.insert(
+            doc.blocks[0].id,
+            TextState::Failed("PlantUML failed: height=0.0".to_string()),
+        );
+        let theme = Theme::dark();
+        let highlighter = Highlighter::new(false);
+        let layout = layout_document(
+            &doc,
+            LayoutConfig {
+                width: 40,
+                mode: RenderMode::Print,
+                font: FontSize::new(10, 20),
+                images: false,
+                ascii_diagrams: true,
+                allow_forced_ascii: true,
+                wrap_code: true,
+                image_zoom: 100,
+                code_scroll: 0,
+                code_labels: true,
+                code_line_numbers: false,
+            },
+            &slots,
+            &texts,
+            &theme,
+            &highlighter,
+        );
+        let text = layout
+            .lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("height=0.0"), "text={text:?}");
+    }
+
+    #[test]
     fn headings_use_typography_instead_of_hash_markers() {
         let layout = layout("# One\n\n## Two\n\n### Three\n", 80, RenderMode::Print);
         let text = layout

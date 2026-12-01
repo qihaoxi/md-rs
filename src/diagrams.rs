@@ -127,7 +127,10 @@ fn plantuml_failure(
             cache_jar_hint(),
         );
     }
-    format!("PlantUML failed ({status}): {detail}")
+    format!(
+        "PlantUML failed for {} ({status}): {detail}",
+        plantuml_diagram_tag(source)
+    )
 }
 
 enum PlantumlProgram {
@@ -857,6 +860,7 @@ mod tests {
             "@startuml\nstart\n@enduml",
         );
         assert!(message.contains("height=0.0"), "{message}");
+        assert!(message.contains("@startuml"), "{message}");
         assert!(!message.contains("\tat "), "{message}");
     }
 
