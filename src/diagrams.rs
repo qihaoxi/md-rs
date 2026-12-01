@@ -51,29 +51,83 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn plantuml_failure(status: impl std::fmt::Display, stderr: &str, stdout: &str) -> String {
-    let combined = format!(
-        "{stderr}
-{stdout}"
-    );
-    if combined.contains("IllegalStateException")
-        || combined.contains("Diagram not supported")
-        || combined.contains("not recognized")
-        || combined.contains("No @startuml")
-    {
-        return format!(
-            "PlantUML does not support this diagram type ({}). \
-             Upgrade PlantUML, or put a newer jar at ~/.cache/md-rs/tools/plantuml.jar / set MD_RS_PLANTUML.",
-            plantuml_label()
-        );
-    }
-    let line = combined
+/// The `@start...` keyword of the diagram, used to explain what failed.
+fn plantuml_diagram_tag(source: &str) -> String {
+    source
         .lines()
         .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with("at "))
+        .find(|line| line.starts_with("@start"))
+        .and_then(|line| line.split_whitespace().next())
+        .unwrap_or("@startuml")
+        .to_string()
+}
+
+/// Pick the line a user can act on: PlantUML often prints an `ERROR` banner
+/// plus a stack trace, and the useful message is somewhere in between.
+fn first_error_line(combined: &str) -> String {
+    let interesting = |line: &str| {
+        line.contains("Exception")
+            || line.contains("not supported")
+            || line.contains("not recognized")
+            || line.contains("Syntax Error")
+            || line.contains("Cannot find")
+            || line.contains("No @startuml")
+    };
+    let lines: Vec<&str> = combined
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "ERROR" && *line != "1")
+        .collect();
+    let line = lines
+        .iter()
+        .find(|line| interesting(line))
+        .or_else(|| lines.iter().find(|line| !line.starts_with("at ")))
+        .copied()
         .unwrap_or("render failed");
-    let line: String = line.chars().take(300).collect();
-    format!("PlantUML failed ({status}): {line}")
+    line.chars().take(300).collect()
+}
+
+/// Where a replacement jar should be placed, shown as `~/...`.
+fn cache_jar_hint() -> String {
+    let path = cache_dir()
+        .parent()
+        .map(|root| root.join("tools").join("plantuml.jar"))
+        .unwrap_or_else(|| PathBuf::from("~/.cache/md-rs/tools/plantuml.jar"));
+    let text = path.display().to_string();
+    match dirs::home_dir() {
+        Some(home) => {
+            let home = home.display().to_string();
+            if let Some(rest) = text.strip_prefix(&home) {
+                format!("~{rest}")
+            } else {
+                text
+            }
+        }
+        None => text,
+    }
+}
+
+fn plantuml_failure(
+    status: impl std::fmt::Display,
+    stderr: &str,
+    stdout: &str,
+    source: &str,
+) -> String {
+    let combined = format!("{stderr}\n{stdout}");
+    let detail = first_error_line(&combined);
+    let unsupported = combined.contains("Diagram not supported")
+        || combined.contains("not recognized")
+        || combined.contains("No @startuml");
+    if unsupported {
+        return format!(
+            "PlantUML cannot render {} ({detail}) with {}. \
+             Put a jar that supports it at {} or set MD_RS_PLANTUML.",
+            plantuml_diagram_tag(source),
+            plantuml_label(),
+            cache_jar_hint(),
+        );
+    }
+    format!("PlantUML failed ({status}): {detail}")
 }
 
 enum PlantumlProgram {
@@ -399,6 +453,52 @@ fn mermaid_node_label(token: &str) -> String {
     token.to_string()
 }
 
+fn run_plantuml_text(flag: &str, extra_args: &[String], source: &str) -> Result<String> {
+    let label = plantuml_label();
+    let mut command = plantuml_command();
+    command
+        .args([flag, "-pipe"])
+        .args(extra_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("cannot run `{label}`; install PlantUML or set MD_RS_PLANTUML"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(source.as_bytes())
+            .context("cannot write PlantUML source to text renderer")?;
+    }
+    let rendered = child
+        .wait_with_output()
+        .context("PlantUML text renderer failed")?;
+    let stderr = String::from_utf8_lossy(&rendered.stderr);
+    let stdout = String::from_utf8_lossy(&rendered.stdout);
+    if !rendered.status.success() {
+        bail!(
+            "{}",
+            plantuml_failure(rendered.status, &stderr, &stdout, source)
+        );
+    }
+    if stdout.trim().is_empty() {
+        bail!(
+            "PlantUML produced no text output. stderr: {}",
+            stderr.trim()
+        );
+    }
+    if stdout.contains("No @startuml")
+        || stdout.contains("Diagram not supported")
+        || stdout.contains("is not recognized")
+    {
+        bail!(
+            "{}",
+            plantuml_failure("text output", &stderr, &stdout, source)
+        );
+    }
+    Ok(stdout.into_owned())
+}
+
 fn render_plantuml_text(source: &str) -> Result<String> {
     let dir = cache_dir();
     fs::create_dir_all(&dir)
@@ -426,45 +526,10 @@ fn render_plantuml_text(source: &str) -> Result<String> {
     }
 
     let source = ensure_plantuml_wrapper(source);
-    let label = plantuml_label();
-    let mut command = plantuml_command();
-    command
-        .args([flag, "-pipe"])
-        .args(&extra_args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("cannot run `{label}`; install PlantUML or set MD_RS_PLANTUML"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(source.as_bytes())
-            .context("cannot write PlantUML source to text renderer")?;
-    }
-    let rendered = child
-        .wait_with_output()
-        .context("PlantUML text renderer failed")?;
-    if !rendered.status.success() {
-        let stderr = String::from_utf8_lossy(&rendered.stderr);
-        let stdout = String::from_utf8_lossy(&rendered.stdout);
-        bail!("{}", plantuml_failure(rendered.status, &stderr, &stdout));
-    }
-    let text = String::from_utf8_lossy(&rendered.stdout).into_owned();
-    if text.trim().is_empty() {
-        let stderr = String::from_utf8_lossy(&rendered.stderr);
-        bail!(
-            "PlantUML produced no text output. stderr: {}",
-            stderr.trim()
-        );
-    }
-    if text.contains("No @startuml")
-        || text.contains("Diagram not supported")
-        || text.contains("is not recognized")
-    {
-        let stderr = String::from_utf8_lossy(&rendered.stderr);
-        bail!("{}", plantuml_failure("text output", &stderr, &text));
-    }
+    // PlantUML's text backend cannot draw every diagram (activity `fork` inside
+    // `partition` fails with `height=0.0`), so a failure is reported and the
+    // caller falls back to the raster image.
+    let text = run_plantuml_text(flag, &extra_args, &source)?;
     fs::write(&output, &text)
         .with_context(|| format!("cannot cache PlantUML text at {}", output.display()))?;
     Ok(text)
@@ -559,12 +624,18 @@ fn render_plantuml(source: &str, extra_args: &[String], work: &Path, output: &Pa
     if !rendered.status.success() {
         let stderr = String::from_utf8_lossy(&rendered.stderr);
         let stdout = String::from_utf8_lossy(&rendered.stdout);
-        bail!("{}", plantuml_failure(rendered.status, &stderr, &stdout));
+        bail!(
+            "{}",
+            plantuml_failure(rendered.status, &stderr, &stdout, &source)
+        );
     }
     if !rendered.stdout.starts_with(b"\x89PNG\r\n\x1a\n") {
         let stderr = String::from_utf8_lossy(&rendered.stderr);
         let stdout = String::from_utf8_lossy(&rendered.stdout);
-        bail!("{}", plantuml_failure("no PNG produced", &stderr, &stdout));
+        bail!(
+            "{}",
+            plantuml_failure("no PNG produced", &stderr, &stdout, &source)
+        );
     }
     write_atomic(work, output, &rendered.stdout)
 }
@@ -762,5 +833,36 @@ mod tests {
         let wrapped = ensure_plantuml_wrapper("@startuml\nA -> B\n@enduml");
         assert_eq!(wrapped.matches("@startuml").count(), 1);
         assert_eq!(wrapped.matches("@enduml").count(), 1);
+    }
+
+    #[test]
+    fn unsupported_diagram_message_names_the_type() {
+        let message = plantuml_failure(
+            "exit status: 200",
+            "",
+            "  Diagram not supported by this release of PlantUML  ",
+            "@startsdl\n@start\n@end",
+        );
+        assert!(message.contains("@startsdl"), "{message}");
+        assert!(message.contains("not supported"), "{message}");
+        assert!(message.contains("MD_RS_PLANTUML"), "{message}");
+    }
+
+    #[test]
+    fn failure_message_keeps_the_real_cause() {
+        let message = plantuml_failure(
+            "exit status: 200",
+            "java.lang.IllegalArgumentException: height=0.0\n\tat net.sourceforge.plantuml.Foo.bar(Foo.java:1)\n",
+            "",
+            "@startuml\nstart\n@enduml",
+        );
+        assert!(message.contains("height=0.0"), "{message}");
+        assert!(!message.contains("\tat "), "{message}");
+    }
+
+    #[test]
+    fn error_line_skips_plantuml_banner() {
+        let line = first_error_line("ERROR\n1\njava.lang.RuntimeException: boom\n\tat foo\n");
+        assert_eq!(line, "java.lang.RuntimeException: boom");
     }
 }

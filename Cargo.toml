@@ -7,7 +7,9 @@ readme = "README.md"
 default-run = "md-rs"
 
 [features]
-default = []
+# The released md-rs binary embeds `assets/plantuml.jar`; build the small
+# variant with `--no-default-features` (alias: `cargo musl`).
+default = ["bundled-plantuml"]
 # Embed PlantUML (jar or native executable) at build time.
 bundled-plantuml = []
 

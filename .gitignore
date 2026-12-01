@@ -4,4 +4,4 @@
 /plantuml.jar
 /plantuml-*.jar
 /tools/plantuml.jar
-/assets/plantuml.jar
+# assets/plantuml.jar is committed: it is embedded at build time by default.

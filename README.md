@@ -152,30 +152,35 @@ sudo apt install plantuml        # Debian/Ubuntu
 
 1. `MD_RS_PLANTUML`
 2. `MD_RS_PLANTUML_JAR`
-3. `~/.cache/md-rs/tools/plantuml.jar`
-4. PATH 里的 `plantuml`
+3. 编译时内嵌的 `assets/plantuml.jar`（默认构建就是这一种，首次运行释放到
+   `$XDG_CACHE_HOME/md-rs/tools/bundled-*.jar`）
+4. `~/.cache/md-rs/tools/plantuml.jar`
+5. PATH 里的 `plantuml`
 
 `--doctor` 会显示最终使用的是哪一个以及版本。
 
 ### 单文件分发 / 内嵌 PlantUML
 
-默认构建的 md-rs 只有约 12 MB，PlantUML 作为外部依赖；这是最简单的发布方式。
-两个发布产物在 `Cargo.toml` 中声明为独立的 `[[bin]]` target，不再依赖 shell 脚本：
-
-- `md-rs`：普通版，不内嵌 PlantUML
-- `md-rs-bundled-plantuml`：要求 `bundled-plantuml` feature，内嵌 PlantUML 资源
+仓库自带 `assets/plantuml.jar`（PlantUML 1.2026.10），**默认构建会把它编译进二进制**。
+这样换一台机器不需要再单独安装或下载 PlantUML，版本也和发布产物一致：
 
 ```bash
-# 普通版
-cargo build --release --bin md-rs
+cargo build --release                       # 内嵌 jar（默认 feature）
+cargo build --release --bin md-rs --no-default-features   # 约 12 MB，不内嵌
+```
 
-# 内嵌 jar（跨平台，但目标机器必须有 Java）
+两个发布产物在 `Cargo.toml` 中声明为独立的 `[[bin]]` target，不再依赖 shell 脚本：
+
+- `md-rs`：普通版；默认 feature 开启时内嵌 PlantUML，`--no-default-features` 时不内嵌
+- `md-rs-bundled-plantuml`：打包用 target，始终要求 `bundled-plantuml` feature
+
+```bash
+# 内嵌仓库里的 assets/plantuml.jar（默认）
+cargo build --release --bin md-rs-bundled-plantuml
+
+# 换用别的 jar 或真正自包含的 native 可执行文件
 MD_RS_BUNDLED_PLANTUML=/path/to/plantuml-1.2026.10.jar \
-  cargo build --release --bin md-rs-bundled-plantuml --features bundled-plantuml
-
-# 仅当你有真正自包含的 native 可执行文件时：
-MD_RS_BUNDLED_PLANTUML=/path/to/self-contained-plantuml \
-  cargo build --release --bin md-rs-bundled-plantuml --features bundled-plantuml
+  cargo build --release --bin md-rs-bundled-plantuml
 ```
 
 - jar 内嵌后单文件约 37 MB
@@ -185,8 +190,8 @@ MD_RS_BUNDLED_PLANTUML=/path/to/self-contained-plantuml \
 - PlantUML 官方 `native-plantuml-linux-amd64` 不是自包含单文件：它是 ~122 MB 的
   glibc 动态可执行文件，还依赖同目录的 `libawt` / `libfreetype` / `libfontmanager`
   等 sidecar。它不能作为真正的 static-musl 单文件使用
-- 内嵌资产只在构建时打包，不会提交到仓库；运行时仍优先使用 `MD_RS_PLANTUML` /
-  `MD_RS_PLANTUML_JAR`，可用它们覆盖
+- 替换 jar 只需更新 `assets/plantuml.jar` 后重新编译；运行时仍优先使用
+  `MD_RS_PLANTUML` / `MD_RS_PLANTUML_JAR`，可用它们临时覆盖
 - PlantUML 使用 GPL 等许可证，内嵌分发前请确认许可证合规；Mermaid/mmdc 也不会被这个
   feature 打包
 
@@ -199,30 +204,29 @@ AppImage/压缩包/容器镜像，用 sidecar 方式分发。
 rustup target add x86_64-unknown-linux-musl
 sudo apt install musl-tools
 
-# 静态 musl，外部 PlantUML（alias 见 .cargo/config.toml）
-cargo musl
+# 静态 musl + 内嵌 assets/plantuml.jar（默认，仍需目标机有 Java）
+cargo musl-bundled
 
-# 静态 musl + 内嵌 PlantUML jar（仍需目标机有 Java）
-MD_RS_BUNDLED_PLANTUML=/path/to/plantuml-1.2026.10.jar cargo musl-bundled
+# 静态 musl，外部 PlantUML（约 12 MB）
+cargo musl
 ```
 
-`cargo musl-bundled` 未设置环境变量时，会按以下顺序查找内嵌资产：
+`cargo musl-bundled` 使用默认 feature 内嵌 `assets/plantuml.jar`；要换 jar 时按以下顺序
+查找内嵌资产：
 
 1. `MD_RS_BUNDLED_PLANTUML`
 2. `MD_RS_PLANTUML_JAR`
-3. 项目根目录的 `plantuml.jar`、`plantuml-*.jar`、`tools/plantuml.jar`、`assets/plantuml.jar`
+3. 项目里的 `assets/plantuml.jar`（默认）、`plantuml.jar`、`plantuml-*.jar`、`tools/plantuml.jar`
 4. `$MD_RS_CACHE_DIR/tools/plantuml.jar`
 5. `~/.cache/md-rs/tools/plantuml.jar`
 
-把 jar 放在项目根目录（`plantuml.jar`，已在 `.gitignore` 中忽略）后直接运行
-`cargo musl-bundled` 就会嵌入它；本机缓存已有 jar 时同样无需设置环境变量。
+更新 `assets/plantuml.jar` 后重新编译即可；本机缓存已有 jar 时同样无需设置环境变量。
 
 alias 展开后等价于：
 
 ```bash
-cargo build --release --target x86_64-unknown-linux-musl --bin md-rs
-cargo build --release --target x86_64-unknown-linux-musl \
-  --bin md-rs-bundled-plantuml --features bundled-plantuml
+cargo build --release --target x86_64-unknown-linux-musl --bin md-rs --no-default-features
+cargo build --release --target x86_64-unknown-linux-musl --bin md-rs-bundled-plantuml
 ```
 
 打包也是一个 Cargo target（`md-rs-dist`，alias 为 `cargo dist`），
@@ -293,6 +297,9 @@ Alice -> Bob: hello
 文本图默认用 Unicode（`-tutxt`）；设置 `MD_RS_PLANTUML_TEXT=ascii` 可强制纯 ASCII。
 Mermaid 没有等价的稳定文本渲染器，因此在文本图模式下仍按图片处理。
 文本图比正文宽时会被截断（标题会标注 `truncated`），可关闭侧栏或加大终端宽度。
+PlantUML 文本后端画不了某些图（例如 `partition` 里的 `fork` 活动图会报
+`height=0.0`）时，md-rs 会自动改用图片显示，并在状态栏说明切换原因；错误信息会带上
+真实报错和图表类型（如 `@startsdl`），不再只说“不支持该图类型”。
 
 ## 终端图片协议
 
@@ -390,7 +397,7 @@ md-rs --no-images README.md      # 完全关闭图片/图表
 | 变量 | 作用 |
 | --- | --- |
 | `MD_RS_PLANTUML` | PlantUML 可执行文件或 `.jar` 路径；优先于自动探测 |
-| `MD_RS_PLANTUML_JAR` | 指定 PlantUML jar；未设置时尝试 `~/.cache/md-rs/tools/plantuml.jar` |
+| `MD_RS_PLANTUML_JAR` | 指定 PlantUML jar；未设置时优先用编译期内嵌的 `assets/plantuml.jar` |
 | `MD_RS_PLANTUML_ARGS` | 追加给 PlantUML 的参数，例如 `-charset UTF-8 -DPLANTUML_LIMIT_SIZE=8192` |
 | `MD_RS_PLANTUML_TEXT` | PlantUML 文本图模式：`unicode`（默认，`-tutxt`）或 `ascii`（`-ttxt`） |
 | `MD_RS_MERMAID_CMD` | Mermaid 命令模板，使用 `{input}` / `{output}` |

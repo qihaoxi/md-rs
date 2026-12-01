@@ -68,6 +68,9 @@ pub struct JobResult {
     generation: u64,
     id: usize,
     kind: ResultKind,
+    /// Diagram source for text jobs, so a failed text render can be retried
+    /// as an image.
+    diagram: Option<(DiagramKind, String)>,
     outcome: std::result::Result<Outcome, String>,
 }
 
@@ -751,6 +754,7 @@ impl App {
             return;
         }
         self.pending = self.pending.saturating_sub(1);
+        let mut fallback: Option<DiagramKind> = None;
         match (result.kind, result.outcome) {
             (ResultKind::Image, Ok(Outcome::Image(image))) => {
                 if let Some(slot) = self.slots.get_mut(&result.id) {
@@ -773,10 +777,28 @@ impl App {
             (ResultKind::Text, Err(error)) => {
                 self.texts
                     .insert(result.id, TextState::Failed(error.clone()));
+                // Text rendering can fail on diagrams that raster rendering
+                // handles fine (PlantUML's text backend has gaps), so queue
+                // the image instead of leaving a wall of error text.
+                if self.show_images
+                    && let Some((kind, source)) = result.diagram.clone()
+                    && !self
+                        .slots
+                        .get(&result.id)
+                        .is_some_and(|slot| slot.is_ready())
+                {
+                    self.queue_diagram_image(result.id, kind, source);
+                    fallback = Some(kind);
+                }
             }
             _ => {}
         }
-        if let Some(error) = match (result.kind, &self.slots.get(&result.id)) {
+        if let Some(kind) = fallback {
+            self.message = Some(format!(
+                "{} text render failed; rendering the image instead",
+                kind.label()
+            ));
+        } else if let Some(error) = match (result.kind, &self.slots.get(&result.id)) {
             (ResultKind::Image, Some(slot)) => slot.error().map(ToString::to_string),
             (ResultKind::Text, _) => match self.texts.get(&result.id) {
                 Some(TextState::Failed(error)) => Some(error.clone()),
@@ -5203,6 +5225,7 @@ fn worker_loop(job_rx: Arc<Mutex<mpsc::Receiver<Job>>>, result_tx: mpsc::Sender<
                 generation,
                 id,
                 kind: ResultKind::Image,
+                diagram: None,
                 outcome: (if path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
@@ -5227,6 +5250,7 @@ fn worker_loop(job_rx: Arc<Mutex<mpsc::Receiver<Job>>>, result_tx: mpsc::Sender<
                     generation,
                     id,
                     kind: ResultKind::Image,
+                    diagram: None,
                     outcome,
                 }
             }
@@ -5239,6 +5263,7 @@ fn worker_loop(job_rx: Arc<Mutex<mpsc::Receiver<Job>>>, result_tx: mpsc::Sender<
                 generation,
                 id,
                 kind: ResultKind::Text,
+                diagram: Some((kind, source.clone())),
                 outcome: diagrams::render_text(kind, &source)
                     .map(Outcome::Text)
                     .map_err(|err| format!("{err:#}")),

@@ -470,9 +470,18 @@ impl<'a> Renderer<'a> {
         forced_ascii: bool,
         ctx: &Ctx,
     ) {
-        if self.cfg.ascii_diagrams
-            || (forced_ascii && self.cfg.allow_forced_ascii)
-            || self.texts.contains_key(&id)
+        // A failed text render falls back to the raster image when one is
+        // available (queued by `App`), so text mode never hides a diagram.
+        let text_failed = matches!(self.texts.get(&id), Some(TextState::Failed(_)));
+        let image_available = self.cfg.images
+            && self
+                .slots
+                .get(&id)
+                .is_some_and(|slot| slot.error().is_none());
+        if !(text_failed && image_available)
+            && (self.cfg.ascii_diagrams
+                || (forced_ascii && self.cfg.allow_forced_ascii)
+                || self.texts.contains_key(&id))
         {
             self.render_diagram_text(id, kind, source, ctx);
             return;

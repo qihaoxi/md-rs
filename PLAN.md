@@ -86,6 +86,7 @@
 - [x] 代码语言标签/可选行号
 - [x] 图片 zoom/pan、远程图片、GIF 动画
 - [x] Mermaid ASCII 后端
+- [x] PlantUML 文本图失败时自动回退图片，错误信息带上真实报错与 `@start...` 图类型
 
 ### 11. 终端体验 [x]
 - [x] 底部常驻快捷键提示
@@ -108,6 +109,7 @@
 - [x] `--print` HTML 导出、TOC/行号/范围参数
 - [x] 发布产物改为 Cargo `[[bin]]` target + `.cargo/config.toml` alias（替代 `build-musl.sh`）
 - [x] `md-rs-dist` 打包 target：复制产物、生成哈希、同步 `dist/README.md`
+- [x] `assets/plantuml.jar` 入库并作为默认 feature 在编译期内嵌（`--no-default-features` 提供小体积版）
 
 ### 13. mdBook 支持 [x]
 - [x] 自动识别 `book.toml` / `SUMMARY.md`，支持自定义 `[book] src`

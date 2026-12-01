@@ -17,8 +17,9 @@ fn main() {
     let path = bundled_asset().unwrap_or_else(|| {
         panic!(
             "bundled-plantuml is enabled but no PlantUML asset was found.\n\
-             Set MD_RS_BUNDLED_PLANTUML=/path/to/plantuml.jar (or a native executable),\n\
-             or place plantuml.jar (or plantuml-*.jar) in the project root,\n\
+             Commit the jar at assets/plantuml.jar (the default),\n\
+             or set MD_RS_BUNDLED_PLANTUML=/path/to/plantuml.jar (or a native executable),\n\
+             or place plantuml.jar / plantuml-*.jar in the project root,\n\
              or place a jar at ~/.cache/md-rs/tools/plantuml.jar.\n\
              For the packaged alias run:\n\
              MD_RS_BUNDLED_PLANTUML=/path/to/plantuml.jar cargo musl-bundled"
@@ -64,10 +65,11 @@ fn bundled_asset() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// A jar shipped next to the sources (not committed; see .gitignore).
+/// A jar shipped next to the sources. `assets/plantuml.jar` is committed and
+/// is the default bundle; the other locations let a local build override it.
 fn project_asset() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR")?);
-    for candidate in ["plantuml.jar", "tools/plantuml.jar", "assets/plantuml.jar"] {
+    for candidate in ["assets/plantuml.jar", "plantuml.jar", "tools/plantuml.jar"] {
         let path = root.join(candidate);
         println!("cargo:rerun-if-changed={}", path.display());
         if path.is_file() {
