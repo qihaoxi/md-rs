@@ -106,6 +106,7 @@
 - [x] 大文档懒布局/虚拟滚动与基准
 - [x] 图表/远程缓存清理和上限
 - [x] shell completions / man page
+- [x] `--doctor` 依赖自检：PlantUML PNG/文本、Java/locale/Graphviz、curl/git/rg/字体/Mermaid 试渲染
 - [ ] macOS/Windows 构建与打包（当前 Linux 环境未验证）
 - [x] `--print` HTML 导出、TOC/行号/范围参数
 - [x] 发布产物改为 Cargo `[[bin]]` target + `.cargo/config.toml` alias（替代 `build-musl.sh`）
