@@ -391,6 +391,24 @@ pub fn mermaid_available() -> bool {
     std::env::var_os("MD_RS_MERMAID_NPX").is_some() && find_in_path("npx").is_some()
 }
 
+/// Render a tiny Mermaid diagram for `--doctor`. Returns `None` when only npx
+/// is available, so the probe never triggers a package download.
+pub fn mermaid_probe() -> Option<String> {
+    let configured = std::env::var("MD_RS_MERMAID_CMD").is_ok_and(|value| !value.trim().is_empty());
+    if !configured && find_in_path("mmdc").is_none() {
+        return None;
+    }
+    // The pid keeps the probe out of the diagram cache.
+    let source = format!(
+        "flowchart LR\n  A[doctor] --> B[ok {}]\n",
+        std::process::id()
+    );
+    Some(match render(DiagramKind::Mermaid, &source) {
+        Ok(path) => format!("ok ({})", path.display()),
+        Err(error) => format!("failed: {error:#}"),
+    })
+}
+
 /// Whether PlantUML's text backend works in this environment, for `--doctor`.
 pub fn plantuml_text_probe() -> String {
     // Include the pid so the probe is not served from the text cache.
@@ -798,6 +816,26 @@ fn render_plantuml(source: &str, extra_args: &[String], work: &Path, output: &Pa
     write_atomic(work, output, &rendered.stdout)
 }
 
+fn process_error_hint(output: &std::process::Output) -> String {
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let line = lines
+        .iter()
+        .copied()
+        .find(|line| line.to_lowercase().contains("error"))
+        .or_else(|| lines.last().copied())
+        .unwrap_or("no output");
+    line.chars().take(300).collect()
+}
+
 fn render_mermaid(source: &str, work: &Path, output: &Path) -> Result<()> {
     let input = work.join("diagram.mmd");
     let png = work.join("diagram.png");
@@ -809,17 +847,19 @@ fn render_mermaid(source: &str, work: &Path, output: &Path) -> Result<()> {
         }
         run_template(&template, &input, &png)?;
     } else if let Some(mmdc) = find_in_path("mmdc") {
-        let status = Command::new(mmdc)
+        let output = Command::new(mmdc)
             .arg("-i")
             .arg(&input)
             .arg("-o")
             .arg(&png)
             .args(["-b", "transparent", "-q"])
-            .status()
+            .output()
             .context("cannot run mmdc")?;
-        if !status.success() {
+        if !output.status.success() {
             bail!(
-                "mermaid-cli (mmdc) failed with {status}. Install/repair @mermaid-js/mermaid-cli"
+                "mermaid-cli (mmdc) failed with {}: {}",
+                output.status,
+                process_error_hint(&output)
             );
         }
     } else if find_in_path("npx").is_some() {
@@ -829,16 +869,20 @@ fn render_mermaid(source: &str, work: &Path, output: &Path) -> Result<()> {
                  or set MD_RS_MERMAID_NPX=1 to let npx download it on demand"
             );
         }
-        let status = Command::new("npx")
+        let output = Command::new("npx")
             .args(["-y", "@mermaid-js/mermaid-cli", "-i"])
             .arg(&input)
             .arg("-o")
             .arg(&png)
             .args(["-b", "transparent", "-q"])
-            .status()
+            .output()
             .context("cannot run npx @mermaid-js/mermaid-cli")?;
-        if !status.success() {
-            bail!("npx @mermaid-js/mermaid-cli failed with {status}");
+        if !output.status.success() {
+            bail!(
+                "npx @mermaid-js/mermaid-cli failed with {}: {}",
+                output.status,
+                process_error_hint(&output)
+            );
         }
     } else {
         bail!(
@@ -866,12 +910,16 @@ fn run_template(template: &str, input: &Path, output: &Path) -> Result<()> {
     let Some(program) = parts.next() else {
         bail!("MD_RS_MERMAID_CMD is empty");
     };
-    let status = Command::new(&program)
+    let output = Command::new(&program)
         .args(parts)
-        .status()
+        .output()
         .with_context(|| format!("cannot run MD_RS_MERMAID_CMD `{template}`"))?;
-    if !status.success() {
-        bail!("MD_RS_MERMAID_CMD failed with {status}");
+    if !output.status.success() {
+        bail!(
+            "MD_RS_MERMAID_CMD failed with {}: {}",
+            output.status,
+            process_error_hint(&output)
+        );
     }
     Ok(())
 }

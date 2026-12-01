@@ -320,8 +320,10 @@ md-rs --no-images README.md      # 完全关闭图片/图表
 ```
 
 `--doctor` 会打印探测结果、字体像素尺寸、PlantUML / mmdc / npx 是否存在、
-PNG 与**文本图**各试渲染一张的结果、Java 版本、locale、Graphviz 状态，
-以及图表缓存目录。排查“文本图失败但图片正常”时先看 `plantuml text:` 和 `graphviz:`。
+PNG 与**文本图**各试渲染一张的结果、Java 版本、locale、Graphviz 状态、
+curl / git / rg / 字体（含 CJK）/ `JAVA_TOOL_OPTIONS` 等环境变量、
+Mermaid 试渲染结果，以及图表缓存目录。排查“文本图失败但图片正常”时先看
+`plantuml text:` 和 `graphviz:`；排查 Mermaid 时看 `mermaid render:`。
 
 ## 快捷键
 

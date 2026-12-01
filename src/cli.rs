@@ -772,6 +772,11 @@ fn doctor(image_protocol: &str) -> Result<()> {
         std::env::var("LC_CTYPE").unwrap_or_else(|_| "-".to_string())
     );
     let _ = writeln!(report, "graphviz: {}", diagrams::graphviz_report());
+    let _ = writeln!(report, "curl: {}", tool_report("curl"));
+    let _ = writeln!(report, "git: {}", git_report());
+    let _ = writeln!(report, "rg: {}", tool_report("rg"));
+    let _ = writeln!(report, "fonts: {}", crate::images::font_report());
+    let _ = writeln!(report, "env: {}", java_env_report());
     match which("mmdc") {
         Some(path) => {
             let _ = writeln!(report, "mmdc: {} ({})", path.display(), version_of(&path));
@@ -790,6 +795,9 @@ fn doctor(image_protocol: &str) -> Result<()> {
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "not found".to_string())
     );
+    if let Some(probe) = diagrams::mermaid_probe() {
+        let _ = writeln!(report, "mermaid render: {probe}");
+    }
     let _ = writeln!(report, "diagram cache: {}", diagrams::cache_dir().display());
     let _ = writeln!(
         report,
@@ -832,6 +840,72 @@ fn java_version() -> Option<String> {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(str::to_string)
+}
+
+fn tool_report(name: &str) -> String {
+    match which(name) {
+        Some(path) => {
+            let version = version_of(&path);
+            let version: String = version.chars().take(100).collect();
+            format!("{} ({version})", path.display())
+        }
+        None => "not found".to_string(),
+    }
+}
+
+/// `git` presence plus whether the current directory is a usable work tree.
+/// Mounted repositories often fail with `dubious ownership`, which silently
+/// disables the source-view change markers.
+fn git_report() -> String {
+    let Some(path) = which("git") else {
+        return "not found".to_string();
+    };
+    let mut report = format!("{} ({})", path.display(), version_of(&path));
+    let output = Command::new(&path)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .current_dir(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+        .output();
+    match output {
+        Ok(output) if output.status.success() => report.push_str(" · work tree: yes"),
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("dubious ownership") {
+                let line = stderr
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| line.contains("dubious ownership"))
+                    .unwrap_or("dubious ownership");
+                report.push_str(&format!(" · work tree: blocked ({line})"));
+            } else {
+                report.push_str(" · work tree: no");
+            }
+        }
+        Err(_) => report.push_str(" · work tree: unknown"),
+    }
+    report
+}
+
+/// JVM-wide options that silently change PlantUML behaviour.
+fn java_env_report() -> String {
+    let mut parts = Vec::new();
+    for name in [
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "MD_RS_PLANTUML_ARGS",
+    ] {
+        if let Ok(value) = std::env::var(name)
+            && !value.trim().is_empty()
+        {
+            let value: String = value.trim().chars().take(120).collect();
+            parts.push(format!("{name}={value}"));
+        }
+    }
+    if parts.is_empty() {
+        "no JAVA_TOOL_OPTIONS/_JAVA_OPTIONS".to_string()
+    } else {
+        parts.join(" · ")
+    }
 }
 
 fn which(name: &str) -> Option<PathBuf> {

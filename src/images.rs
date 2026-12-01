@@ -353,6 +353,50 @@ fn font_database() -> Arc<resvg::usvg::fontdb::Database> {
     }))
 }
 
+/// Font inventory for `--doctor`. SVG text (and raster diagram labels) need
+/// system fonts; without a CJK family, Chinese labels render as boxes.
+pub fn font_report() -> String {
+    let database = font_database();
+    let faces = database.len();
+    let mut cjk: Option<String> = None;
+    for face in database.faces() {
+        for (family, _) in &face.families {
+            let name = family.to_lowercase();
+            let looks_cjk = [
+                "cjk",
+                "wenquanyi",
+                "yahei",
+                "pingfang",
+                "source han",
+                "noto sans sc",
+                "noto sans tc",
+                "noto sans jp",
+                "noto serif sc",
+                "droid sans fallback",
+                "simhei",
+                "simsun",
+                "sarasa",
+                "arphic",
+                "uming",
+                "ukai",
+            ]
+            .iter()
+            .any(|needle| name.contains(needle));
+            if looks_cjk {
+                cjk = Some(family.clone());
+                break;
+            }
+        }
+        if cjk.is_some() {
+            break;
+        }
+    }
+    match cjk {
+        Some(family) => format!("{faces} faces · CJK: {family}"),
+        None => format!("{faces} faces · CJK: none found (CJK text may render as boxes)"),
+    }
+}
+
 fn load_svg(path: &Path) -> Result<DynamicImage> {
     let data =
         std::fs::read(path).with_context(|| format!("cannot read SVG {}", path.display()))?;
