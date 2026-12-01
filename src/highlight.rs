@@ -7,9 +7,27 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
 
+fn syntax_theme(light: bool, code_theme: Option<&str>) -> SynTheme {
+    let themes = ThemeSet::load_defaults();
+    let fallback = if light {
+        "InspiredGitHub"
+    } else {
+        "base16-ocean.dark"
+    };
+    let preferred = code_theme.unwrap_or(fallback);
+    themes
+        .themes
+        .get(preferred)
+        .or_else(|| themes.themes.get(fallback))
+        .or_else(|| themes.themes.values().next())
+        .cloned()
+        .unwrap_or_default()
+}
+
 pub struct Highlighter {
     syntaxes: SyntaxSet,
     theme: SynTheme,
+    code_theme: Option<String>,
 }
 
 impl Highlighter {
@@ -19,26 +37,16 @@ impl Highlighter {
 
     pub fn with_theme(light: bool, code_theme: Option<&str>) -> Self {
         let syntaxes = SyntaxSet::load_defaults_newlines();
-        let themes = ThemeSet::load_defaults();
-        let preferred = code_theme.unwrap_or(if light {
-            "InspiredGitHub"
-        } else {
-            "base16-ocean.dark"
-        });
-        let theme = themes
-            .themes
-            .get(preferred)
-            .or_else(|| {
-                themes.themes.get(if light {
-                    "InspiredGitHub"
-                } else {
-                    "base16-ocean.dark"
-                })
-            })
-            .or_else(|| themes.themes.values().next())
-            .cloned()
-            .unwrap_or_default();
-        Self { syntaxes, theme }
+        Self {
+            syntaxes,
+            theme: syntax_theme(light, code_theme),
+            code_theme: code_theme.map(str::to_string),
+        }
+    }
+
+    /// Swap the syntax theme without reloading the (expensive) syntax set.
+    pub fn set_light(&mut self, light: bool) {
+        self.theme = syntax_theme(light, self.code_theme.as_deref());
     }
 
     pub fn highlight(

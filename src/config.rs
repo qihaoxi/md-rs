@@ -69,6 +69,9 @@ pub struct ThemeConfig {
 
 pub struct ResolvedConfig {
     pub theme: Theme,
+    /// Pre-resolved variants used when switching themes at runtime.
+    pub theme_dark: Theme,
+    pub theme_light: Theme,
     pub code_theme: Option<String>,
     pub explorer_open: Option<bool>,
     pub toc_open: Option<bool>,
@@ -118,15 +121,22 @@ impl Config {
         } else {
             theme_name
         };
-        let mut theme = match theme_name.as_str() {
-            "dark" => Theme::dark(),
-            "light" => Theme::light(),
-            other => bail!("unknown theme `{other}` (use dark, light or auto)"),
-        };
-        self.theme.apply(&mut theme)?;
-        if std::env::var_os("NO_COLOR").is_some() {
-            theme = Theme::monochrome(theme.light);
+        if !matches!(theme_name.as_str(), "dark" | "light") {
+            bail!("unknown theme `{theme_name}` (use dark, light or auto)");
         }
+        let mut theme_dark = Theme::dark();
+        let mut theme_light = Theme::light();
+        self.theme.apply(&mut theme_dark)?;
+        self.theme.apply(&mut theme_light)?;
+        if std::env::var_os("NO_COLOR").is_some() {
+            theme_dark = Theme::monochrome(false);
+            theme_light = Theme::monochrome(true);
+        }
+        let theme = if theme_name == "light" {
+            theme_light.clone()
+        } else {
+            theme_dark.clone()
+        };
 
         let code_theme = self.ui.code_theme.clone();
         if let Some(name) = &code_theme
@@ -180,6 +190,8 @@ impl Config {
 
         Ok(ResolvedConfig {
             theme,
+            theme_dark,
+            theme_light,
             code_theme,
             explorer_open: self.ui.explorer_open,
             toc_open: self.ui.toc_open,
@@ -341,6 +353,10 @@ help = ["F1"]
         let resolved = config.resolve(None).unwrap();
         assert!(resolved.theme.light);
         assert_eq!(resolved.theme.accent, Color::Rgb(255, 0, 0));
+        // Both runtime variants keep the configured overrides.
+        assert!(resolved.theme_light.light);
+        assert!(!resolved.theme_dark.light);
+        assert_eq!(resolved.theme_dark.accent, Color::Rgb(255, 0, 0));
         assert_eq!(resolved.metrics.max_content_width, 90);
         assert_eq!(resolved.explorer_open, Some(false));
         assert_eq!(resolved.toc_max_level, 3);

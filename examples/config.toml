@@ -3,7 +3,8 @@
 # Override with: md-rs --config <FILE>   or   MD_RS_CONFIG=<FILE>
 
 [ui]
-# dark, light, or auto (uses COLORFGBG / TERM_BACKGROUND); --theme overrides this
+# dark, light, or auto (uses COLORFGBG / TERM_BACKGROUND); --theme overrides this.
+# Press T in the TUI to toggle dark/light at runtime; [theme] overrides still apply.
 theme = "dark"
 # optional syntect theme name, e.g. "base16-ocean.dark" or "InspiredGitHub"
 # code_theme = "base16-ocean.dark"

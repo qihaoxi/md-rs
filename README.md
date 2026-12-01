@@ -331,6 +331,7 @@ md-rs --no-images README.md      # 完全关闭图片/图表
 | `e` | 开关左侧文件树 |
 | `o` | 开关右侧 TOC |
 | `a` | PlantUML 图片 / 文本图切换 |
+| `T` | 暗色 / 亮色主题切换（命令面板可直达 `Theme: dark` / `Theme: light`） |
 | `Ctrl-P` | 模糊快速打开文件 |
 | `Ctrl-R` | 最近打开的文件 |
 | `Ctrl-←` / `Ctrl-→` | 上一个 / 下一个标签 |
@@ -475,7 +476,8 @@ prev_chapter = ["{"]
 ```
 
 - 颜色支持 `#rrggbb`、`#rgb` 和常用颜色名（`red`、`lightblue` 等）
-- `theme = "auto"` 读取 `COLORFGBG` / `TERM_BACKGROUND`，无法判断时回退 dark
+- `theme = "auto"` 读取 `COLORFGBG` / `TERM_BACKGROUND`，无法判断时回退 dark；
+  运行中用 `T` 或命令面板切换明暗，`[theme]` 覆盖和 `NO_COLOR` 依然生效
 - `NO_COLOR` 设置后 TUI 和 `--print` 都使用无颜色输出（TUI 仍保留粗体/下划线/反显）
 - `code_theme` 使用 syntect 内置主题名；未知主题会报错
 - `code_labels` 默认显示代码块语言标签；`code_line_numbers` 默认关闭
@@ -483,7 +485,8 @@ prev_chapter = ["{"]
   只有仍超过终端时才需要 `←/→` 滚动
 - `source_style` 控制 JSON/YAML/TOML 等源码视图：`full`=头部+行号，`header`=仅头部，
   `numbers`=仅行号，`plain`=都不显示；`--style` 优先级更高
-- 自定义键位时可用 `prev_chapter` / `next_chapter` 覆盖章节切换
+- 自定义键位时可用 `prev_chapter` / `next_chapter` 覆盖章节切换；
+  `toggle_theme` / `theme_dark` / `theme_light` 可改主题切换键
 - `--ascii-diagrams` / `a` 同时支持 PlantUML 和 Mermaid；Mermaid 文本模式覆盖 flowchart/graph，
   其它图类型会显示明确错误
 - `[keys]` 会替换对应 action 的默认键位，也可以接管其他 action 的键

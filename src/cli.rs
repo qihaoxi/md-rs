@@ -187,6 +187,8 @@ pub fn run() -> Result<()> {
     let print_width = resolved.print_width;
     let settings = AppSettings {
         theme: resolved.theme.clone(),
+        theme_dark: resolved.theme_dark.clone(),
+        theme_light: resolved.theme_light.clone(),
         code_theme: resolved.code_theme.clone(),
         explorer_open: resolved.explorer_open,
         toc_open: resolved.toc_open,

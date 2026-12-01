@@ -285,6 +285,9 @@ pub enum Action {
 
 pub struct AppSettings {
     pub theme: Theme,
+    /// Pre-resolved dark/light variants for runtime switching.
+    pub theme_dark: Theme,
+    pub theme_light: Theme,
     pub code_theme: Option<String>,
     pub explorer_open: Option<bool>,
     pub toc_open: Option<bool>,
@@ -303,6 +306,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: Theme::dark(),
+            theme_dark: Theme::dark(),
+            theme_light: Theme::light(),
             code_theme: None,
             explorer_open: None,
             toc_open: None,
@@ -348,6 +353,7 @@ const HELP_TIPS: &[(&str, &str)] = &[
     ("Focus panels", "Tab / Shift-Tab"),
     ("File tree filter / hidden / refresh", "/ · H · R"),
     ("TOC fold / filter / depth", "←/→ · / · z"),
+    ("Theme dark / light", "T"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +452,8 @@ pub struct App {
     pub viewport_height: u16,
     pub scroll: usize,
     pub theme: Theme,
+    theme_dark: Theme,
+    theme_light: Theme,
     pub keymap: Keymap,
     pub highlighter: Highlighter,
     pub picker: Picker,
@@ -566,6 +574,8 @@ impl App {
     ) -> Result<Self> {
         let AppSettings {
             theme,
+            theme_dark,
+            theme_light,
             code_theme,
             explorer_open: default_explorer_open,
             toc_open: default_toc_open,
@@ -652,6 +662,8 @@ impl App {
             viewport_height,
             scroll: 0,
             theme,
+            theme_dark,
+            theme_light,
             keymap,
             highlighter,
             picker,
@@ -1297,6 +1309,9 @@ impl App {
             Command::ToggleExplorer => self.toggle_explorer(),
             Command::ToggleToc => self.toggle_toc(),
             Command::ToggleAscii => self.toggle_ascii_diagrams(),
+            Command::ToggleTheme => self.toggle_theme(),
+            Command::ThemeDark => self.set_theme(false),
+            Command::ThemeLight => self.set_theme(true),
             Command::Reload => self.reload(),
             Command::Links => self.open_link_picker(),
             Command::CopyCode => {
@@ -4706,6 +4721,30 @@ impl App {
         {
             self.pending += 1;
         }
+    }
+
+    /// Switch between the dark and light palettes at runtime, keeping any
+    /// `[theme]` color overrides and `NO_COLOR` from the configuration.
+    pub fn set_theme(&mut self, light: bool) {
+        if self.theme.light == light {
+            return;
+        }
+        self.theme = if light {
+            self.theme_light.clone()
+        } else {
+            self.theme_dark.clone()
+        };
+        self.highlighter.set_light(light);
+        self.relayout();
+        self.message = Some(if light {
+            "theme: light".to_string()
+        } else {
+            "theme: dark".to_string()
+        });
+    }
+
+    fn toggle_theme(&mut self) {
+        self.set_theme(!self.theme.light);
     }
 
     pub fn toggle_ascii_diagrams(&mut self) {
