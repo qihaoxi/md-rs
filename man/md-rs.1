@@ -48,10 +48,13 @@ Disable ANSI colors in \-\-print.
 Disable OSC 8 hyperlinks in \-\-print.
 .TP
 .B \-\-no\-images
-Do not load or render images or diagrams in the TUI.
+Do not load raster images or diagrams. Text diagrams still render.
 .TP
 .B \-\-ascii\-diagrams
-Render PlantUML diagrams as terminal text.
+Render diagrams as terminal text (the default; kept for compatibility).
+.TP
+.B \-\-image\-diagrams
+Render diagrams as raster images instead of terminal text.
 .TP
 .B \-\-image\-protocol \fIPROTOCOL\fR
 Select auto, halfblocks, sixel, kitty or iterm2.

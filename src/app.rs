@@ -795,7 +795,7 @@ impl App {
                         .get(&result.id)
                         .is_some_and(|slot| slot.is_ready())
                 {
-                    self.queue_diagram_image(result.id, kind, source);
+                    self.queue_diagram_image(result.id, kind, source, String::new());
                     fallback = Some((kind, detail));
                 }
             }
@@ -4709,20 +4709,20 @@ impl App {
                 self.pending += 1;
             }
         }
-        for (id, kind, source, forced_ascii) in self.doc.diagrams() {
+        for (id, kind, source, forced_ascii, alt) in self.doc.diagrams() {
             let mermaid_fallback = kind == DiagramKind::Mermaid && !diagrams::mermaid_available();
             if self.ascii_diagrams || (self.show_images && forced_ascii) || mermaid_fallback {
                 self.queue_diagram_text(id, kind, source);
             } else if self.show_images {
-                self.queue_diagram_image(id, kind, source);
+                self.queue_diagram_image(id, kind, source, alt);
             }
         }
     }
 
-    fn queue_diagram_image(&mut self, id: usize, kind: DiagramKind, source: String) {
-        self.slots.entry(id).or_insert_with(|| {
-            Slot::loading("diagram".to_string(), String::new(), Some(kind), None)
-        });
+    fn queue_diagram_image(&mut self, id: usize, kind: DiagramKind, source: String, alt: String) {
+        self.slots
+            .entry(id)
+            .or_insert_with(|| Slot::loading(alt, String::new(), Some(kind), None));
         if self
             .job_tx
             .send(Job::Diagram {
@@ -4780,7 +4780,7 @@ impl App {
     pub fn toggle_ascii_diagrams(&mut self) {
         self.ascii_diagrams = !self.ascii_diagrams;
         let diagrams = self.doc.diagrams();
-        for (id, kind, source, forced_ascii) in diagrams {
+        for (id, kind, source, forced_ascii, alt) in diagrams {
             let want_text = self.ascii_diagrams
                 || forced_ascii
                 || (kind == DiagramKind::Mermaid && !diagrams::mermaid_available());
@@ -4793,7 +4793,7 @@ impl App {
                     self.queue_diagram_text(id, kind, source);
                 }
             } else if self.show_images && !self.slots.contains_key(&id) {
-                self.queue_diagram_image(id, kind, source);
+                self.queue_diagram_image(id, kind, source, alt);
             }
         }
         self.message = Some(if self.ascii_diagrams {
@@ -4823,6 +4823,7 @@ impl App {
                 images: self.show_images,
                 ascii_diagrams: self.ascii_diagrams,
                 allow_forced_ascii: self.show_images || self.ascii_diagrams,
+                mermaid_text_fallback: !diagrams::mermaid_available(),
                 wrap_code: self.code_wrap,
                 image_zoom: self.image_zoom,
                 code_scroll: self.code_scroll,

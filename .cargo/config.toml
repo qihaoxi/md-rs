@@ -1,6 +1,6 @@
 [build]
 # Avoid high link/compile concurrency: this machine can lock up with parallel jobs.
-jobs = 1
+jobs = 4
 
 [alias]
 # Plain static binary (PlantUML stays an external dependency).

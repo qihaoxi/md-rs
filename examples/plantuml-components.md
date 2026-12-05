@@ -7,8 +7,9 @@
 cargo run -- examples/plantuml-components.md
 ```
 
-- 普通 `plantuml` 代码块按图片渲染；TUI 里按 `a` 可全局切到文本图
-- 标注了 `ascii` 的 `plantuml` 代码块直接渲染为终端文本图
+- 普通 `plantuml` 代码块默认渲染为终端文本图；TUI 里按 `a`（或启动时
+  `--image-diagrams`）可全局切到图片，文本图失败时会自动回落到图片
+- 标注了 `ascii` 的 `plantuml` 代码块即使切到图片模式也保持文本图
 - 部分图种（JSON / YAML / 网络图）需要较新的 PlantUML，见文末说明
 
 > 终端没有图形协议时会退化为 halfblocks；图片细节不如 kitty/iTerm2/sixel。
@@ -250,7 +251,7 @@ network dmz {
 
 PlantUML 的 `-tutxt` / `-ttxt` 文本图对 sequence、class、component、deployment、
 state、object、usecase 等结构比较友好；activity、mindmap、WBS、JSON、YAML 等
-图种的文本输出通常非常宽，所以这里默认用图片。
+图种的文本输出通常非常宽，必要时按 `a` 切到图片查看完整版。
 
 JSON、YAML、nwdiag 需要较新的 PlantUML。Debian 自带的 1.2020.02 会报错。
 md-rs 会自动尝试 `~/.cache/md-rs/tools/plantuml.jar`，也可以显式指定 jar：

@@ -254,6 +254,55 @@ impl Builder {
         }
     }
 
+    /// A paragraph containing only an image that points at a diagram source
+    /// file is promoted to a diagram block, so `![alt](diagram.puml)` renders
+    /// exactly like a fenced PlantUML block.
+    fn paragraph_block(&mut self, mut content: Vec<Inline>) -> Block {
+        let diagram = match content.as_slice() {
+            [Inline::Image(image)] => image
+                .path
+                .as_ref()
+                .and_then(|path| DiagramKind::from_path(path).map(|kind| (kind, path.clone()))),
+            _ => None,
+        };
+        if let Some((kind, path)) = diagram {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let source = text.trim_end_matches(['\n', '\r']).to_string();
+                    if !source.trim().is_empty() {
+                        let alt = match &content[0] {
+                            Inline::Image(image) => image.alt.clone(),
+                            _ => String::new(),
+                        };
+                        return self.block(BlockKind::Diagram {
+                            kind,
+                            source,
+                            ascii: false,
+                            alt,
+                        });
+                    }
+                    if let Inline::Image(image) = &mut content[0] {
+                        image.error = Some(format!(
+                            "{} source is empty: {}",
+                            kind.label(),
+                            path.display()
+                        ));
+                    }
+                }
+                Err(err) => {
+                    if let Inline::Image(image) = &mut content[0] {
+                        image.error = Some(format!(
+                            "cannot read {} source {}: {err}",
+                            kind.label(),
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        self.block(BlockKind::Paragraph { content })
+    }
+
     fn parse_blocks(&mut self, stop: Option<TagEnd>) -> Vec<Block> {
         let mut blocks = Vec::new();
         while let Some(event) = self.events.next() {
@@ -265,7 +314,7 @@ impl Builder {
                         // Tight list items may emit inline events without a Paragraph wrapper.
                         let content = self.collect_tight_inlines(Event::Start(tag));
                         if !content.is_empty() {
-                            let block = self.block(BlockKind::Paragraph { content });
+                            let block = self.paragraph_block(content);
                             blocks.push(block);
                         }
                     }
@@ -283,7 +332,7 @@ impl Builder {
                     if !is_block_boundary(&other) {
                         let content = self.collect_tight_inlines(other);
                         if !content.is_empty() {
-                            let block = self.block(BlockKind::Paragraph { content });
+                            let block = self.paragraph_block(content);
                             blocks.push(block);
                         }
                     }
@@ -297,7 +346,7 @@ impl Builder {
         match tag {
             Tag::Paragraph => {
                 let content = self.collect_inlines(TagEnd::Paragraph);
-                let block = self.block(BlockKind::Paragraph { content });
+                let block = self.paragraph_block(content);
                 blocks.push(block);
             }
             Tag::Heading { level, id, .. } => {
@@ -321,6 +370,7 @@ impl Builder {
                         kind: diagram,
                         ascii: DiagramKind::ascii_requested(&info),
                         source: trimmed,
+                        alt: String::new(),
                     });
                     blocks.push(block);
                 } else {
@@ -675,6 +725,13 @@ impl Builder {
             return image;
         }
 
+        // Diagram source files are not raster images; the paragraph builder
+        // promotes them to diagram blocks and reads their text.
+        if DiagramKind::from_path(&path).is_some() {
+            image.path = Some(path);
+            return image;
+        }
+
         match crate::images::dimensions(&path) {
             Ok(dimensions) => image.dimensions = Some(dimensions),
             Err(err) => {
@@ -888,6 +945,40 @@ mod tests {
     }
 
     #[test]
+    fn promotes_standalone_diagram_file_images() {
+        let dir = std::env::temp_dir();
+        let puml = dir.join(format!("md-rs-diagram-link-{}.puml", std::process::id()));
+        std::fs::write(&puml, "@startuml\nA -> B\n@enduml\n").unwrap();
+        let doc = parse(&format!("![sequence]({})\n", puml.display()));
+        let BlockKind::Diagram {
+            kind,
+            source,
+            ascii,
+            alt,
+        } = &doc.blocks[0].kind
+        else {
+            panic!("expected diagram");
+        };
+        assert_eq!(*kind, DiagramKind::PlantUml);
+        assert!(source.contains("A -> B"));
+        assert!(!*ascii);
+        assert_eq!(alt, "sequence");
+        let _ = std::fs::remove_file(&puml);
+
+        let mmd = dir.join(format!("md-rs-diagram-link-{}.mmd", std::process::id()));
+        std::fs::write(&mmd, "graph TD; A-->B;\n").unwrap();
+        let doc = parse(&format!("![]({})\n", mmd.display()));
+        assert!(matches!(
+            doc.blocks[0].kind,
+            BlockKind::Diagram {
+                kind: DiagramKind::Mermaid,
+                ..
+            }
+        ));
+        let _ = std::fs::remove_file(&mmd);
+    }
+
+    #[test]
     fn promotes_standalone_novel_chapters_to_headings() {
         let raw = concat!(
             "中都\n\n目　录\n\n",
@@ -1048,16 +1139,16 @@ mod tests {
         let doc = parse_document(text, None, std::env::temp_dir(), "demo".to_string());
         let diagrams = doc.diagrams();
         assert!(diagrams.len() >= 16, "diagrams={}", diagrams.len());
-        assert!(diagrams.iter().any(|(_, _, _, ascii)| *ascii));
+        assert!(diagrams.iter().any(|(_, _, _, ascii, _)| *ascii));
         assert!(
             diagrams
                 .iter()
-                .any(|(_, _, source, _)| source.contains("@startjson"))
+                .any(|(_, _, source, _, _)| source.contains("@startjson"))
         );
         assert!(
             diagrams
                 .iter()
-                .any(|(_, kind, _, _)| *kind == DiagramKind::PlantUml)
+                .any(|(_, kind, _, _, _)| *kind == DiagramKind::PlantUml)
         );
     }
 

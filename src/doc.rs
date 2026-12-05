@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pulldown_cmark::Alignment;
 
@@ -14,6 +14,17 @@ impl DiagramKind {
         match self {
             Self::PlantUml => "plantuml",
             Self::Mermaid => "mermaid",
+        }
+    }
+
+    /// Diagram source files referenced from Markdown, e.g.
+    /// `![alt](diagram.puml)`.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "puml" | "plantuml" | "pu" | "wsd" => Some(Self::PlantUml),
+            "mmd" | "mermaid" => Some(Self::Mermaid),
+            _ => None,
         }
     }
 
@@ -163,6 +174,8 @@ pub enum BlockKind {
         source: String,
         /// Render this fence as terminal text instead of an image.
         ascii: bool,
+        /// Alt text from `![alt](diagram.puml)`, used as the image caption.
+        alt: String,
     },
     Quote {
         kind: Option<QuoteKind>,
@@ -290,16 +303,17 @@ impl Document {
         out
     }
 
-    pub fn diagrams(&self) -> Vec<(usize, DiagramKind, String, bool)> {
+    pub fn diagrams(&self) -> Vec<(usize, DiagramKind, String, bool, String)> {
         let mut out = Vec::new();
         Self::walk(&self.blocks, &mut |block| {
             if let BlockKind::Diagram {
                 kind,
                 source,
                 ascii,
+                alt,
             } = &block.kind
             {
-                out.push((block.id, *kind, source.clone(), *ascii));
+                out.push((block.id, *kind, source.clone(), *ascii, alt.clone()));
             }
         });
         out

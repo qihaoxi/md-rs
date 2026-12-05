@@ -13,8 +13,8 @@ renders **PlantUML** and **Mermaid** fences in place.
 - Syntax highlighted fenced code
 - Left Markdown file tree and right outline, independently toggleable
 - Inline local images (PNG/SVG/JPEG/GIF/WebP/BMP; kitty, iTerm2, sixel, and halfblocks)
-- PlantUML and Mermaid fences rendered to images and cached on disk
-- Press `a` to switch PlantUML between images and terminal text diagrams
+- PlantUML and Mermaid rendered as terminal text diagrams by default, cached on disk
+- Press `a` (or pass `--image-diagrams`) to switch diagrams to images; failed text falls back
 - File/directory/stdin/URL input, fuzzy quick open, and recent files
 - Clickable links, link list, and back/forward history
 - Scroll, page, jump between headings, search, reload, mouse wheel, clickable sidebars
@@ -124,6 +124,11 @@ fn main() {
 
 ## PlantUML
 
+A standalone image link to a diagram source file renders like a fence, with the
+alt text used as the caption:
+
+![A diagram loaded from sample.puml](assets/sample.puml)
+
 ```plantuml
 @startuml
 skinparam backgroundColor #1e222b
@@ -159,8 +164,8 @@ flowchart LR
 
 ## PlantUML as text
 
-Add `ascii` (or use ` ```plantuml-text `) to a PlantUML fence to render just that
-diagram as terminal text, without changing other diagrams or the global image mode.
+Add `ascii` (or use ` ```plantuml-text `) to a PlantUML fence to keep just that
+diagram as terminal text while other diagrams use images.
 
 ```plantuml ascii
 @startuml

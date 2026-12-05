@@ -41,8 +41,12 @@ pub fn build_layout(
     let slots = std::collections::HashMap::new();
     let mut texts = std::collections::HashMap::new();
     let allow_forced_ascii = !no_images || ascii_diagrams;
-    for (id, kind, source, forced_ascii) in document.diagrams() {
-        if ascii_diagrams || (forced_ascii && allow_forced_ascii) {
+    let mermaid_text_fallback = !diagrams::mermaid_available();
+    for (id, kind, source, forced_ascii, _alt) in document.diagrams() {
+        if ascii_diagrams
+            || (forced_ascii && allow_forced_ascii)
+            || (kind == crate::doc::DiagramKind::Mermaid && mermaid_text_fallback)
+        {
             let state = match diagrams::render_text(kind, &source) {
                 Ok(text) => TextState::Ready(text),
                 Err(error) => TextState::Failed(format!("{error:#}")),
@@ -59,6 +63,7 @@ pub fn build_layout(
             images: false,
             ascii_diagrams,
             allow_forced_ascii,
+            mermaid_text_fallback,
             wrap_code: true,
             image_zoom: 100,
             code_scroll: 0,

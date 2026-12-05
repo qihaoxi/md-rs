@@ -28,6 +28,8 @@ pub struct LayoutConfig {
     /// Permit per-fence `ascii` requests. Disabled by `--no-images` unless
     /// global ASCII mode was explicitly requested.
     pub allow_forced_ascii: bool,
+    /// Render Mermaid diagrams as text because no image renderer is installed.
+    pub mermaid_text_fallback: bool,
     /// Wrap long code lines instead of truncating them with `…`.
     pub wrap_code: bool,
     /// Image scale in percent (50..=200).
@@ -223,7 +225,8 @@ impl<'a> Renderer<'a> {
                 kind,
                 source,
                 ascii,
-            } => self.render_diagram(block.id, *kind, source, *ascii, ctx),
+                alt,
+            } => self.render_diagram(block.id, *kind, source, *ascii, alt, ctx),
             BlockKind::Quote { kind, blocks } => self.render_quote(*kind, blocks, ctx),
             BlockKind::List {
                 ordered,
@@ -468,6 +471,7 @@ impl<'a> Renderer<'a> {
         kind: DiagramKind,
         source: &str,
         forced_ascii: bool,
+        alt: &str,
         ctx: &Ctx,
     ) {
         // A failed text render falls back to the raster image when one is
@@ -478,11 +482,10 @@ impl<'a> Renderer<'a> {
                 .slots
                 .get(&id)
                 .is_some_and(|slot| slot.error().is_none());
-        if !(text_failed && image_available)
-            && (self.cfg.ascii_diagrams
-                || (forced_ascii && self.cfg.allow_forced_ascii)
-                || self.texts.contains_key(&id))
-        {
+        let text_mode = self.cfg.ascii_diagrams
+            || (forced_ascii && self.cfg.allow_forced_ascii)
+            || (kind == DiagramKind::Mermaid && self.cfg.mermaid_text_fallback);
+        if !(text_failed && image_available) && text_mode {
             self.render_diagram_text(id, kind, source, ctx);
             return;
         }
@@ -508,14 +511,12 @@ impl<'a> Renderer<'a> {
             }
             return;
         }
-        self.render_media(
-            id,
-            &format!("{} diagram", kind.label()),
-            kind.label(),
-            Some(kind),
-            None,
-            ctx,
-        );
+        let caption = if alt.is_empty() {
+            format!("{} diagram", kind.label())
+        } else {
+            alt.to_string()
+        };
+        self.render_media(id, &caption, kind.label(), Some(kind), None, ctx);
     }
 
     fn render_diagram_text(&mut self, id: usize, kind: DiagramKind, source: &str, ctx: &Ctx) {
@@ -1517,6 +1518,7 @@ mod tests {
                 images: mode == RenderMode::Tui,
                 ascii_diagrams: false,
                 allow_forced_ascii: true,
+                mermaid_text_fallback: false,
                 wrap_code,
                 image_zoom: 100,
                 code_scroll: 0,
@@ -1583,6 +1585,7 @@ mod tests {
             images: false,
             ascii_diagrams: false,
             allow_forced_ascii: false,
+            mermaid_text_fallback: false,
             wrap_code: true,
             image_zoom: 100,
             code_scroll: 0,
@@ -1619,6 +1622,7 @@ mod tests {
             images: false,
             ascii_diagrams: false,
             allow_forced_ascii: false,
+            mermaid_text_fallback: false,
             wrap_code: true,
             image_zoom: 100,
             code_scroll: 0,
@@ -1783,6 +1787,7 @@ mod tests {
                 images: false,
                 ascii_diagrams: true,
                 allow_forced_ascii: true,
+                mermaid_text_fallback: false,
                 wrap_code: true,
                 image_zoom: 100,
                 code_scroll: 0,
@@ -1803,6 +1808,49 @@ mod tests {
         assert!(text.contains("| Alice |"), "text={text:?}");
         assert!(text.contains("plantuml · text"));
         assert!(!text.contains("[plantuml diagram]"));
+    }
+
+    #[test]
+    fn cached_text_is_ignored_when_image_mode_is_selected() {
+        let doc = parse_document(
+            "```plantuml\nAlice -> Bob\n```\n",
+            None,
+            std::env::temp_dir(),
+            "title".to_string(),
+        );
+        let slots = HashMap::new();
+        let mut texts = HashMap::new();
+        texts.insert(doc.blocks[0].id, TextState::Ready("| Alice |".to_string()));
+        let theme = Theme::dark();
+        let highlighter = Highlighter::new(false);
+        let layout = layout_document(
+            &doc,
+            LayoutConfig {
+                width: 40,
+                mode: RenderMode::Tui,
+                font: FontSize::new(10, 20),
+                images: true,
+                ascii_diagrams: false,
+                allow_forced_ascii: true,
+                mermaid_text_fallback: false,
+                wrap_code: true,
+                image_zoom: 100,
+                code_scroll: 0,
+                code_labels: true,
+                code_line_numbers: false,
+            },
+            &slots,
+            &texts,
+            &theme,
+            &highlighter,
+        );
+        let text = layout
+            .lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!text.contains("| Alice |"), "text={text:?}");
     }
 
     #[test]
@@ -1830,6 +1878,7 @@ mod tests {
                 images: false,
                 ascii_diagrams: false,
                 allow_forced_ascii: true,
+                mermaid_text_fallback: false,
                 wrap_code: true,
                 image_zoom: 100,
                 code_scroll: 0,
@@ -1886,6 +1935,7 @@ mod tests {
                 images: true,
                 ascii_diagrams: true,
                 allow_forced_ascii: true,
+                mermaid_text_fallback: false,
                 wrap_code: true,
                 image_zoom: 100,
                 code_scroll: 0,
@@ -1932,6 +1982,7 @@ mod tests {
                 images: false,
                 ascii_diagrams: true,
                 allow_forced_ascii: true,
+                mermaid_text_fallback: false,
                 wrap_code: true,
                 image_zoom: 100,
                 code_scroll: 0,

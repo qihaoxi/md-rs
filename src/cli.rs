@@ -40,7 +40,7 @@ use crate::ui;
     name = "md-rs",
     version,
     about = "A terminal Markdown reader with inline images and PlantUML/Mermaid diagrams",
-    after_help = "Examples:\n  md-rs README.md\n  md-rs .\n  cat README.md | md-rs -\n  md-rs https://example.com/README.md\n  md-rs --ascii-diagrams README.md\n  CLICOLOR_FORCE=1 md-rs --print README.md | less -R\n  md-rs --print --ascii-diagrams README.md\n  md-rs --doctor"
+    after_help = "Examples:\n  md-rs README.md\n  md-rs .\n  cat README.md | md-rs -\n  md-rs https://example.com/README.md\n  md-rs --image-diagrams README.md\n  CLICOLOR_FORCE=1 md-rs --print README.md | less -R\n  md-rs --print README.md\n  md-rs --doctor"
 )]
 struct Args {
     /// Markdown file, http(s) URL, or directory. Use - to read stdin.
@@ -63,13 +63,17 @@ struct Args {
     #[arg(long)]
     no_hyperlinks: bool,
 
-    /// Do not load or render images or diagrams (unless --ascii-diagrams is set)
+    /// Do not load raster images or diagrams (text diagrams still render)
     #[arg(long)]
     no_images: bool,
 
-    /// Render PlantUML diagrams as terminal text instead of images (TUI key: a)
-    #[arg(long)]
+    /// Render diagrams as terminal text (the default; kept for compatibility)
+    #[arg(long, conflicts_with = "image_diagrams")]
     ascii_diagrams: bool,
+
+    /// Render diagrams as raster images instead of terminal text (TUI key: a)
+    #[arg(long, conflicts_with = "ascii_diagrams")]
+    image_diagrams: bool,
 
     /// Image protocol: auto, halfblocks, sixel, kitty, iterm2
     #[arg(long, default_value = "auto", value_name = "PROTOCOL")]
@@ -130,6 +134,13 @@ struct Args {
     /// Configuration file (TOML)
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
+}
+
+impl Args {
+    /// Terminal text diagrams are the default; `--image-diagrams` opts out.
+    fn text_diagrams(&self) -> bool {
+        self.ascii_diagrams || !self.image_diagrams
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -221,7 +232,7 @@ pub fn run() -> Result<()> {
                 args.no_hyperlinks,
                 &resolved.theme,
                 resolved.code_theme.as_deref(),
-                args.ascii_diagrams,
+                args.text_diagrams(),
                 args.no_images,
                 source_style,
                 &args,
@@ -249,7 +260,7 @@ pub fn run() -> Result<()> {
             args.no_hyperlinks,
             &resolved.theme,
             resolved.code_theme.as_deref(),
-            args.ascii_diagrams,
+            args.text_diagrams(),
             args.no_images,
             source_style,
             &args,
@@ -556,7 +567,7 @@ fn run_tui(source: TuiSource, args: &Args, settings: AppSettings) -> Result<()> 
             term_height,
             settings,
             !args.no_images,
-            args.ascii_diagrams,
+            args.text_diagrams(),
         )?
     } else {
         App::load(
@@ -567,7 +578,7 @@ fn run_tui(source: TuiSource, args: &Args, settings: AppSettings) -> Result<()> 
             term_height,
             settings,
             !args.no_images,
-            args.ascii_diagrams,
+            args.text_diagrams(),
         )?
     };
     if let Some(label) = alias {
@@ -931,4 +942,21 @@ fn version_of(path: &Path) -> String {
                 .to_string()
         })
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_diagrams_are_the_default() {
+        let args = Args::try_parse_from(["md-rs", "README.md"]).unwrap();
+        assert!(args.text_diagrams());
+
+        let args = Args::try_parse_from(["md-rs", "--image-diagrams", "README.md"]).unwrap();
+        assert!(!args.text_diagrams());
+
+        let args = Args::try_parse_from(["md-rs", "--ascii-diagrams", "README.md"]).unwrap();
+        assert!(args.text_diagrams());
+    }
 }

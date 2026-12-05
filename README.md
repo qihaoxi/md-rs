@@ -2,16 +2,16 @@
 
 一个用 Rust 写的终端 Markdown 阅读器：TUI 交互浏览，也支持一次性输出到 stdout。
 除了常规 Markdown 排版和代码高亮，它还能在终端里显示**本地图片**，并把
-**PlantUML / Mermaid** 代码块渲染成图片嵌入正文。
+**PlantUML / Mermaid** 代码块或图表文件链接渲染成终端文本图（默认）或图片嵌入正文。
 
 ```text
 md-rs README.md                       # 打开单个文件
 md-rs .                               # 打开目录并进入文件选择器
 cat README.md | md-rs -               # 从 stdin 打开 TUI
 md-rs https://example.com/README.md   # 直接读取远程 Markdown（需要 curl）
-md-rs --ascii-diagrams README.md      # PlantUML 改用终端文本图显示
+md-rs --image-diagrams README.md      # 图表改用图片显示（默认是终端文本图）
 CLICOLOR_FORCE=1 md-rs --print README.md | less -R   # 彩色文本接分页器
-md-rs --print --ascii-diagrams README.md             # 在 stdout 输出 PlantUML 文本图
+md-rs --print README.md                              # 在 stdout 输出文本图
 md-rs --html --toc README.md > README.html          # 导出独立 HTML（带目录）
 md-rs --print --range 20:80 --line-numbers README.md # 只输出指定渲染行范围
 md-rs --completions bash              # 生成 shell 补全
@@ -37,8 +37,13 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
   - 不支持图形协议的终端自动退化为 Unicode halfblocks（本仓库的 tmux 实测路径）
   - 图片随正文滚动，可见区域裁剪由 `ratatui-image` 的 `SlicedImage` 处理
 - 图表：
-  - ` ```plantuml ` / ` ```puml ` / 以 `@startuml` 开头的代码块 → `plantuml -tpng -pipe`
-  - ` ```mermaid ` → `mmdc`；未安装时自动退回内置 flowchart/graph 文本后端
+  - 默认渲染为终端文本图：`plantuml -tutxt`；`a` 或 `--image-diagrams` 切到图片
+  - 文本图失败时自动回落到图片渲染，并在状态栏说明原因
+  - ` ```plantuml ` / ` ```puml ` / 以 `@startuml` 开头的代码块 → PlantUML
+  - ` ```mermaid ` → 内置 flowchart/graph 文本后端；无法文本化时回落到 `mmdc`
+  - 单独成段的 `![alt](diagram.puml)` 按图表渲染（`.puml` / `.plantuml` / `.pu` / `.wsd`，
+    `.mmd` / `.mermaid` 按 Mermaid），与代码块共享缓存、文本/图片切换和失败回退，
+    alt 文本作为图注
   - 结果按内容哈希缓存在磁盘，滚动时不重复渲染
   - 渲染在后台线程执行，不阻塞 TUI
 - 阅读体验：
@@ -79,7 +84,8 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
   - 数学公式：行内 `$...$` 和块级 `$$...$$`，常用 LaTeX 命令转 Unicode（`\alpha`、`\sum`、`\frac`、`\sqrt` 等）
   - 宽表格在 TUI 中保留完整列宽，`←/→` 横向滚动表格（代码块换行时也可用）
   - 代码块可显示语言标签；`ui.code_line_numbers = true` 可显示行号
-  - `a` 在图片和终端文本图之间切换；Mermaid 文本模式内置简单的 flowchart ASCII 后端
+  - `a` 在终端文本图和图片之间切换（默认文本图，文本渲染失败自动用图片）；
+    Mermaid 文本模式内置简单的 flowchart ASCII 后端
   - 本地/远程图片和 GIF：远程图片通过 curl 缓存；GIF 逐帧播放；`=` / `-` 缩放，
     `Alt-H` / `Alt-L` 水平平移（图片宽度超过正文时）
   - 文件树顶部有 `..` / `../..` 两层父目录入口；`Enter` 或 `←` 可回退，`Backspace` 快速上一层
@@ -117,8 +123,8 @@ md-rs --cache-info                    # 查看图表/远程缓存占用
 - 标题层级不显示 Markdown 的 `#` 语法，而是用粗体、颜色、`━`/`─` 分隔线
   和空行表现层级（终端无法真正改变字号）
 - CLI 模式：`--print` 输出带 ANSI 样式的文本；彩色输出默认带 OSC 8 超链接
-  （`--no-hyperlinks` 关闭）；代码块默认完整换行；图片/图表显示为占位行
-  （不依赖终端图形能力，适合管道、分页器、日志）
+  （`--no-hyperlinks` 关闭）；代码块默认完整换行；图表默认输出文本图，图片和
+  `--image-diagrams` 下的图表显示为占位行（不依赖终端图形能力，适合管道、分页器、日志）
   - `--html` 导出独立 HTML（保留代码高亮/链接，可选 `--toc`）
   - `--toc` 在文本/HTML 输出前加入目录
   - `--line-numbers` 输出渲染行号
@@ -279,10 +285,11 @@ export MD_RS_MERMAID_NPX=1
 未安装 Mermaid 渲染器不会影响阅读，文档中会显示明确的错误信息，状态栏也会提示。
 PlantUML 渲染参数可以通过 `MD_RS_PLANTUML_ARGS` 追加；它会参与缓存键计算。
 
-PlantUML 还可以用 `plantuml -tutxt` / `-ttxt` 直接生成终端文本图。按 `a` 或在启动时
-使用 `--ascii-diagrams` 即可切换；文本图会随正文一起参与搜索、滚动，并缓存到磁盘。
+PlantUML 用 `plantuml -tutxt` / `-ttxt` 生成终端文本图，这是默认渲染方式；
+按 `a` 或在启动时使用 `--image-diagrams` 可以切到图片。文本图会随正文一起参与
+搜索、滚动，并缓存到磁盘。文本后端画不了某些图时会自动回落到图片。
 
-也可以只让某个 fence 用文本图，其他保持图片：
+全局切到图片后，也可以只让某个 fence 用文本图：
 
 ````markdown
 ```plantuml ascii
@@ -292,10 +299,20 @@ Alice -> Bob: hello
 ```
 ````
 
-` ```plantuml-text ` / ` ```puml ascii ` 也支持。这个标记不依赖全局 `a` 状态，
-但会被 `--no-images` 禁用；`--no-images --ascii-diagrams` 则显式允许文本图。
+图表也可以直接写成图片链接，单独成段时会读取源文件并按同样的规则渲染：
+
+````markdown
+![sequence diagram](assets/sample.puml)
+````
+
+支持 `.puml` / `.plantuml` / `.pu` / `.wsd`（PlantUML）和 `.mmd` / `.mermaid`
+（Mermaid）；`![...]` 里的 alt 会作为图注显示。文件不存在或读不到时仍按普通图片
+链接报错，不会静默消失。
+
+` ```plantuml-text ` / ` ```puml ascii ` 也支持。这个标记不依赖全局 `a` /
+`--image-diagrams` 状态；只有 `--no-images --image-diagrams` 同时出现时才会被禁用。
 文本图默认用 Unicode（`-tutxt`）；设置 `MD_RS_PLANTUML_TEXT=ascii` 可强制纯 ASCII。
-Mermaid 没有等价的稳定文本渲染器，因此在文本图模式下仍按图片处理。
+Mermaid 优先使用内置文本后端，不支持的图种会自动回落到 `mmdc` 图片。
 文本图比正文宽时会被截断（标题会标注 `truncated`），可关闭侧栏或加大终端宽度。
 PlantUML 文本后端画不了某些图（例如 `partition` 里的 `fork` 活动图会报
 `height=0.0`）时，md-rs 会自动改用图片显示，并在状态栏说明切换原因；错误信息会带上
@@ -503,8 +520,9 @@ prev_chapter = ["{"]
   `numbers`=仅行号，`plain`=都不显示；`--style` 优先级更高
 - 自定义键位时可用 `prev_chapter` / `next_chapter` 覆盖章节切换；
   `toggle_theme` / `theme_dark` / `theme_light` 可改主题切换键
-- `--ascii-diagrams` / `a` 同时支持 PlantUML 和 Mermaid；Mermaid 文本模式覆盖 flowchart/graph，
-  其它图类型会显示明确错误
+- 图表默认使用终端文本图（`--ascii-diagrams` 仍可显式指定）；`a` 或 `--image-diagrams`
+  切到图片。文本图同时支持 PlantUML 和 Mermaid，Mermaid 文本模式覆盖 flowchart/graph，
+  其它图类型会自动回落到图片
 - `[keys]` 会替换对应 action 的默认键位，也可以接管其他 action 的键
 - 支持的 action：
 
